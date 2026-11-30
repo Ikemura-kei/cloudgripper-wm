@@ -3,7 +3,7 @@ rope drag. THEY MOVE THE ROBOT.
 
     env = FilteredCloudGripperWrapper(CloudGripperEnv(...)); env.reset()
     prim = Primitives(env)
-    prim.reset_objects()                       # push what is far from the centre back towards it
+    prim.reset_objects()                       # make the scene fit: one planned move at a time, checked after each
     prim.push("pan", (1, 0), 30)               # 30 mm along +x
     prim.pick_place("cube_white", (0.4, 0.5))
     prim.cube_into_slot("cube_blue")
@@ -23,6 +23,8 @@ Written for cell 20 and its five objects. ponytail, all of it untested on the ro
 from __future__ import annotations
 
 import copy
+import re
+from types import SimpleNamespace
 from typing import Callable
 
 import cv2
@@ -44,10 +46,21 @@ EDGE_SHIFT_MM = 2.0        # grasping a cube that lies against the frame: the ti
 WIDE_OPEN = 1.0            # widest gripper command: 29.7 mm between tip centres, 24.7 mm between the tips (2026-11-27);
                            # only for the pan's 20 mm round part, the cell's range stays at 0.825 for everything else
 PAN_HANDLE_MM = (15.5, 13.0, 11.0, 17.0)  # centre of the pan's round part to where the handle is held, tried in this order; Pan.stl: handle from 10 to 21 mm out
+PAN_OFFSET_MM = (1.5, 3.0)  # round-part clamp off its centre (Kei, 2026-11-30, assets/pan_grasp.png): the chord
+                   # between the tips is shorter than the 20 mm diameter, so the wide-open tips fit where a centred clamp
+                   # does not (prim_31: pan 6.5 mm from the frame, no centred spot even with the pan alone). The tips meet
+                   # the rim at asin(offset / 10 mm), 9 and 17 deg off square: small, so that friction holds the squeeze.
+                   # ponytail: friction not measured; if the pan squirts out of the clamp, keep 1.5 only
 PAN_HANDLE_OPEN = (0.6, 0.55)  # ... with the usual opening first, then these (21.8, 20.5 mm between tip centres; the 8 mm
                    # handle needs about 18). The pan 8.5 mm from the frame (play_1 episodes 9-10): at the usual opening
                    # the frame-side tip came down on the frame. At 7 mm (episode 11) nothing fits: a person
-ROOM_MM, ROOM_PUSH_MM = 8.0, 25.0  # clutter: push length, and the room around the object it must leave (a tip is 5 mm)
+ROOM_PUSH_MM = 25.0  # making room: how far an object in the way is pushed (also half that) or the rope dragged
+RESET_ACTIONS = 8  # reset: actions, each followed by a scene check, before the problems are left to a person
+RESET_PUSH_MM = 30.0  # reset: the longer of the two push lengths tried (prim_31: a 30 mm push almost along the frame, 10 deg
+                      # off it, was the one move that fit the pan 6.5 mm from the frame; it ends 12 mm from it)
+UNBLOCK_MARGIN_MM = 1.0  # making room: a moved object counts as out of the tips' way this far beyond the filter's margin
+                         # (tracked outlines are about 1 mm large); the filter has the last word when the move is tried
+UNBLOCK_TRIES = 10  # making room: candidate moves asked of the filter, best predicted first
 ROPE_STEP_MM = 8.0  # rope drag: grasp points tried every this far along the rope, from the end inwards
 ROPE_OPEN = 0.45  # rope grasp: the gripper opens this far only (17.9 mm between tip centres, ~13 mm between the tips for an
                   # 8 mm rope): fully open (22.5 mm gap) the far tip came down on the pan or slot beside the rope (play_1
@@ -108,6 +121,18 @@ def _gap_mm(a, b) -> float:
                      -max(cv2.pointPolygonTest(a, tuple(map(float, p)), True) for p in b)))
 
 
+def _blockers(reason: str, name: str) -> set | None:
+    """The objects a filter or push-check reason names as in the tips' way, or None when it names something that
+    cannot be moved out of the way (the frame, `name` itself) or no object at all."""
+    if "lowering onto " in reason:
+        b = set(reason.split("lowering onto ", 1)[1].split(", "))
+    elif m := re.search(r"come down [-\d.]+ mm from (\w+)", reason):
+        b = {m.group(1)}
+    else:
+        return None
+    return None if b & {"the frame", name} else b
+
+
 def z_for_tip(mm: float) -> float:
     """The height command that puts the tips `mm` above the glass (inverse of collision_filter.tip_mm)."""
     z, t = zip(*cf.Z_TO_TIP_MM)
@@ -141,6 +166,7 @@ class Primitives:
         self.open, self.closed = self.u._gripper_range[1], self.u._gripper_range[0]
         self.surprise: str | None = None  # set when the cameras contradict the plan (not lifted, dropped, closed on
                                           # nothing): the collection runs a self-check next; the caller clears it
+        self._done: list | None = None  # reset: (move, ok) done in this reset (`_skip`)
         self.rng = None  # play sets it: varied step sizes and merged moves (STEP_SCALE); None: equal steps, one axis group a move
 
     # ------------------------------------------------------------------ moves
@@ -292,6 +318,15 @@ class Primitives:
     def _push_fits(self, name: str, plan, say: bool = False) -> bool:
         """Does the filter allow the lowering behind `name` and the push itself, as the scene is now, with the tips
         coming down PUSH_CLEAR_MM from every other object they could meet (not one they stay CLEAR_MM above)?"""
+        return not self._push_why(name, plan, say)
+
+    def _push_down(self, plan) -> list:
+        """The pose at the bottom behind the object, where the closed tips come down for a push."""
+        rot, start, _, tip = plan
+        return [*self._cmd(start, rot).values(), z_for_tip(tip), rot, self.closed]
+
+    def _push_why(self, name: str, plan, say: bool = False) -> str:
+        """Why the push `plan` of `name` may not be done ("" when it may): see `_push_fits`."""
         rot, start, end, tip = plan
         over, z = [*self._cmd(start, rot).values(), 1.0, rot, self.closed], z_for_tip(tip)
         down = [*over[:2], z, rot, self.closed]
@@ -305,7 +340,7 @@ class Primitives:
             why = why or ("" if v.allowed else v.reason)
         if why and say:
             print(f"push {name}: {why}, not tried", flush=True)
-        return not why
+        return why
 
     def push(self, name: str, direction, dist_mm: float) -> bool:
         """Push `name` by dist_mm along `direction` (robot x, y) with the closed gripper held across the direction.
@@ -319,71 +354,141 @@ class Primitives:
                                            ("behind it", self._cmd(start, rot)), ("down", dict(z=z_for_tip(tip))),
                                            ("push", self._cmd(end, rot)), ("up", dict(z=1.0))])
 
-    def _make_room(self, name: str, reasons=(), at=()) -> bool:
-        """A grasp of `name` found no room for the tips: `reasons`, the filter's, one for each grasp spot `at` (tips'
-        midpoint). First the spot with the fewest objects in the way, none of them the frame or `name`: each is moved
-        away from it (`_move_away`; Kei, 2026-11-27: clear the space near the pan first; play_1 episodes 9-10: the slot
-        on the pan's handle and the blue cube against both, a single push freed no spot). Else: push `name`, or a rigid
-        neighbour, ROOM_PUSH_MM so that it ends with ROOM_MM clear all round. Every push in eight directions is asked
-        of the filter first; the one that leaves most room is done. False (nothing moved) when none fits.
+    def _fingers(self, c, th: float, grip: float) -> list:
+        """The tips' outlines at the bottom, midpoint c, gripper axis th (rad), opened to grip."""
+        rot = (th % np.pi) / np.pi
+        return cf.finger_polys([*self._cmd(c, rot).values(), 0.0, rot, grip])
 
-        ponytail: the room afterwards is predicted by shifting the pushed outline only; what it pushes along is
-        ignored, and the rope is never the one moved. Two objects that touch usually leave no push that fits."""
-        ways = [(len(b), i, b) for i, r in enumerate(reasons) if "lowering onto " in r and i < len(at)
-                for b in [r.split("lowering onto ", 1)[1].split(", ")] if not {"the frame", name} & set(b)]
-        if ways:
-            _, i, b = min(ways)
-            if any([self._move_away(n, at[i]) for n in b]):  # a list: every one is tried
-                return True
-        if any("rope" in r for r in reasons) and self._on_glass("rope", say=False) is not None:
-            # the rope under the tips: drag its part nearest the object away first (Kei, 2026-11-27: clear the space
-            # near the pan; play_1 episode 9 stopped with the pan 9 mm from the frame and the rope against it)
-            print(f"grasp {name}: making room by dragging the rope away", flush=True)
-            if self.rope_drag(0, (ROOM_PUSH_MM * cf.MM, 0.0), away_from=self.env.states[name].xy):
-                return True
-        st = {n: s for n, s in self.env.states.items() if s.status == "on_glass" and s.footprint_xy is not None}
+    def _lower(self, c, th: float, grip: float):
+        """The filter's verdict on going straight down to the glass at midpoint c, axis th, opened to grip."""
+        rot = (th % np.pi) / np.pi
+        over = [*self._cmd(c, rot).values(), 1.0, rot, grip]
+        return cf.check(over, [*over[:2], 0.0, rot, grip], self.env.states)
+
+    def _did(self, label: str, run: Callable[[], bool]) -> bool:
+        """Run a reset or room-making move and note it (`_done`, during a reset). True: it was tried."""
+        print(f"{label}", flush=True)
+        ok = run()
+        if self._done is not None:
+            self._done.append((label, ok))
+        return True
+
+    def _skip(self, label: str) -> bool:
+        """Not planned again in this reset: a move that failed, or one done twice already (the scene did not change as
+        predicted; in the mock's still scene a carry was planned 8 times over)."""
+        done = self._done or []
+        return (label, False) in done or sum(l == label for l, _ in done) >= 2
+
+    def _unblock(self, name: str, ways) -> bool:
+        """Every way to act on `name` is blocked. `ways`: (the tips' outlines where they would come down, the reason
+        they may not, the clearance they need from others, mm). Moves one object out of the way of as many of them as
+        it can (Kei, 2026-11-30: reset problem solving automatic for most scenes, not case by case). Candidates: each
+        object a reason names (a way blocked by the frame or by `name` itself is left out), pushed ROOM_PUSH_MM or half
+        that in 12 directions and ending EDGE_MM + 5 mm from the frame; a carried cube also taken to a free spot; the
+        rope dragged away from the blocked ways. The outcome is predicted by moving that object's outline; ranked by
+        (ways freed, ways with that object out of them), the best UNBLOCK_TRIES are asked of the filter in that order
+        and the first that fits is done: True. False: nothing fits, nothing moved. The caller looks again and plans
+        again (grasp: its spots once more; reset: its next step).
+
+        ponytail: one object at a time, predicted as a rigid outline shift (what a push takes along, rotation and the
+        rope's bending are ignored); the closed loop makes up for it, as long as each move helps on its own."""
+        ways = [(f, b, mm) for f, r, mm in ways if (b := _blockers(r, name))]
         x0, y0, x1, y1 = cf.GLASS
-        near = [n for n in st if n not in (name, "rope") and _gap_mm(st[name].footprint_xy, st[n].footprint_xy) < 20]
-        best = (ROOM_MM, None)
-        for mover in [name, *near]:
-            for t in np.arange(0, 2 * np.pi, np.pi / 4):
-                d = np.array([np.cos(t), np.sin(t)])
-                fps = {n: np.asarray(s.footprint_xy) + (d * ROOM_PUSH_MM * cf.MM if n == mover else 0) for n, s in st.items()}
-                f = fps[mover]
-                if f[:, 0].min() < x0 + 0.07 or f[:, 0].max() > x1 - 0.07 or f[:, 1].min() < y0 + 0.07 or f[:, 1].max() > y1 - 0.07:
-                    continue  # would end within 10 mm of the frame
-                room = min(_gap_mm(fps[name], fps[n]) for n in fps if n != name)
-                if room > best[0]:
-                    plan = self._push_plan(mover, d, ROOM_PUSH_MM, say=False)
-                    if plan is not None and self._push_fits(mover, plan):
-                        best = (room, (mover, d))
-        if best[1] is None:
-            return False
-        print(f"grasp {name}: making room by pushing {best[1][0]}", flush=True)
-        return self.push(best[1][0], best[1][1], ROOM_PUSH_MM)
+        m = (EDGE_MM + 5) * cf.MM
+        inside = lambda fp: fp[:, 0].min() > x0 + m and fp[:, 0].max() < x1 - m and fp[:, 1].min() > y0 + m and fp[:, 1].max() < y1 - m
+        ranked = []
+        for n in sorted({n for _, b, _ in ways for n in b}):
+            s = self._on_glass(n, say=False)
+            if s is None:
+                continue
+            fp = np.asarray(s.footprint_xy)
+            if n == "rope":  # dragged away from where it blocks (rope_drag picks the spot and the direction)
+                at = np.mean([np.concatenate(f).mean(0) for f, b, _ in ways if n in b], axis=0)
+                d = np.asarray(s.xy, float) - at
+                moves = [(f"{name}: making room, dragging the rope away from {np.round(at, 3)}", d / max(np.linalg.norm(d), 1e-9) * ROOM_PUSH_MM * cf.MM,
+                          lambda at=at: self.rope_drag(0, (ROOM_PUSH_MM * cf.MM, 0.0), away_from=at), lambda at=at: not isinstance(self._rope_spot(0, near=at), list))]
+            else:
+                moves = []
+                for t in np.arange(0, 2 * np.pi, np.pi / 6):
+                    for mm in (ROOM_PUSH_MM, ROOM_PUSH_MM / 2):
+                        d = np.array([np.cos(t), np.sin(t)])
+                        plan = lambda n=n, d=d, mm=mm: self._push_plan(n, d, mm, say=False)
+                        moves.append((f"{name}: making room, pushing {n} {mm:.1f} mm at {np.degrees(t):.0f} deg", d * mm * cf.MM,
+                                      lambda n=n, d=d, mm=mm: self.push(n, d, mm),
+                                      lambda n=n, plan=plan: (p := plan()) is not None and not self._push_why(n, p)))
+                spot = self._free_spot(n) if n in PLAY_CARRY else None
+                if spot is not None:
+                    moves.append((f"{name}: making room, carrying {n} to {np.round(spot, 3)}", spot - np.asarray(s.xy, float),
+                                  lambda n=n, spot=spot: self.grasp(n, make_room=0) and self.place(spot),
+                                  lambda n=n, s=s: any(self._lower(*sp).allowed for sp in self._grasp_spots(n, s, lift=True))))
+            for label, v, run, fits in moves:
+                moved = fp + v
+                if self._skip(label) or (n != "rope" and not inside(moved)):
+                    continue
+                out = [b for f, b, mm in ways if n in b and min(_gap_mm(p, moved) for p in f) > mm]
+                if out:
+                    ranked.append(((sum(b == {n} for b in out), len(out)), label, run, fits))
+        ranked.sort(key=lambda r: r[0], reverse=True)
+        for _, label, run, fits in ranked[:UNBLOCK_TRIES]:
+            if fits():
+                return self._did(label, run)
+        return False
 
-    def _move_away(self, name: str, q) -> bool:
-        """Push `name` ROOM_PUSH_MM away from point q (the rope: drag it), straight away or up to 90 deg off, each
-        direction also half as far (play_1 episode 10: 25 mm took the blue cube and the rope against the frame): the
-        first push the filter allows that leaves it EDGE_MM from the frame. False (nothing moved) when none."""
+    def _reset_step(self, name: str) -> bool:
+        """One reset action for `name`, named by the scene check; True when one was done (it may have failed: it is
+        then not planned again in this reset). The rope is dragged in from either end. A rigid object: of the moves
+        of it the filter allows now (slid, clamped where it lies, from the first clamp spot that fits, towards the
+        centre or up to 60 deg off; a carried cube taken to a free spot; pushed the distance it needs or
+        RESET_PUSH_MM in 24 directions), the one predicted to bring it nearest EDGE_MM + 5 mm from the frame (any
+        farther counts the same), then the shortest (a carry counts as 100 mm). None allowed: `_unblock` moves what is
+        in the way of most of them."""
         s = self._on_glass(name, say=False)
         if s is None:
             return False
-        print(f"making room at {np.round(q, 3)}: moving {name} away", flush=True)
+        fp, edge = np.asarray(s.footprint_xy), self._edge_mm(name, s)
+        inward = np.subtract(CENTRE, s.xy) / max(np.linalg.norm(np.subtract(CENTRE, s.xy)), 1e-9)
+        mm = max(10.0, EDGE_MM + 10 - edge)
         if name == "rope":
-            return self.rope_drag(0, (ROOM_PUSH_MM * cf.MM, 0.0), away_from=q)
-        x0, y0, x1, y1 = cf.GLASS
-        m, t0 = EDGE_MM * cf.MM, np.arctan2(s.xy[1] - q[1], s.xy[0] - q[0])
-        for t, mm in ((t, mm) for t in t0 + np.pi / 4 * np.array([0, 1, -1, 2, -2]) for mm in (ROOM_PUSH_MM, ROOM_PUSH_MM / 2)):
-            d = np.array([np.cos(t), np.sin(t)])
-            f = np.asarray(s.footprint_xy) + d * mm * cf.MM
-            if f[:, 0].min() < x0 + m or f[:, 0].max() > x1 - m or f[:, 1].min() < y0 + m or f[:, 1].max() > y1 - m:
+            for end in (0, 1):
+                label = f"reset: dragging the rope {mm:.0f} mm in from end {end}"
+                if not self._skip(label):
+                    return self._did(label, lambda: self.rope_drag(end, tuple(inward * mm * cf.MM)))
+            return False
+        after = lambda v: min(self._edge_mm(name, SimpleNamespace(footprint_xy=fp + v)), EDGE_MM + 5)  # past it: all as good
+        turn = lambda t: np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]]) @ inward
+        options, blocked = [], []
+        for c, th, grip in self._grasp_spots(name, s, lift=False):
+            v = self._lower(c, th, grip)
+            if not v.allowed:
+                blocked.append((self._fingers(c, th, grip), v.reason, cf.LOWER_MM + UNBLOCK_MARGIN_MM))
                 continue
-            plan = self._push_plan(name, d, mm, say=False)
-            if plan is not None and self._push_fits(name, plan):
-                return self.push(name, d, mm)
-        print(f"making room: no push of {name} away fits", flush=True)
-        return False
+            rot = (th % np.pi) / np.pi
+            down = [*self._cmd(c, rot).values(), 0.0, rot, self.closed]
+            for d in map(turn, np.radians([0, 30, -30, 60, -60])):
+                if cf.check(down, [*self._cmd(np.asarray(c) + d * mm * cf.MM, rot).values(), 0.0, rot, self.closed], self.env.states, [name]).allowed:
+                    options.append((after(d * mm * cf.MM), -mm, f"reset: sliding {name} {mm:.0f} mm", lambda d=d: self.slide(name, d, mm)))
+                    break
+            spot = self._free_spot(name) if name in PLAY_CARRY else None
+            if spot is not None:
+                options.append((after(spot - np.asarray(s.xy, float)), -100.0, f"reset: carrying {name} to {np.round(spot, 3)}", lambda: self.pick_place(name, spot)))
+            break  # the clamp takes the first spot that fits
+        for t in np.arange(0, 2 * np.pi, np.pi / 12):
+            d = np.array([np.cos(t), np.sin(t)])
+            for length in sorted({mm, RESET_PUSH_MM}):
+                plan = self._push_plan(name, d, length, say=False)
+                if plan is None:
+                    continue
+                why = self._push_why(name, plan)
+                if why:
+                    blocked.append((cf.finger_polys(self._push_down(plan)), why, PUSH_CLEAR_MM + UNBLOCK_MARGIN_MM))
+                else:
+                    options.append((after(d * length * cf.MM), -length, f"reset: pushing {name} {length:.0f} mm at {np.degrees(t):.0f} deg",
+                                    lambda d=d, length=length: self.push(name, d, length)))
+        options = [o for o in options if o[0] > edge + 2 and not self._skip(o[2])]
+        if options:
+            _, _, label, run = max(options, key=lambda o: o[:2])
+            return self._did(label, run)
+        return self._unblock(name, blocked)
 
     def _free_spot(self, name: str) -> np.ndarray | None:
         """The place nearest CENTRE, EDGE_MM + 10 mm from the frame, that is at least FREE_MM from every other object's
@@ -396,43 +501,21 @@ class Primitives:
         return ok[0] if ok else None
 
     def reset_objects(self) -> list[str]:
-        """Make the scene fit for play with as little moving as possible (Kei, 2026-11-27): only the objects the scene
-        check names, one at a time, the scene checked again after each. Returns the problems left (none: fit).
-
-        A rigid object is moved just clear of the frame (EDGE_MM + 10 mm from it, towards the centre): slid (clamped
-        where it lies; prim_28: that freed the pan from the frame), else pushed, else carried to a free spot, but never
-        the pan (carried by its handle it tilts: the round part is the heavy end). The slot is pushed first (Kei: it
-        can nearly always be pushed). The rope is dragged in. An object
-        that is not on the glass cannot be brought back here: it stays a problem, for a person.
-
-        prim_28, before this: every object more than 21 mm from the centre was carried there; that tilted the pan,
-        pushed the slot and rope to the frame and put the white cube on the pan."""
-        problems, tried = self.scene_check(), set()
-        while problems:
-            name = next((n for n in (p.split(":")[0] for p in problems) if n not in tried), None)
-            if name is None:
-                break
-            tried.add(name)
-            s = self._on_glass(name, say=False)
-            if s is None:
-                print(f"reset: {name} is not on the glass, nothing to do here", flush=True)
-                continue
-            d = np.subtract(CENTRE, s.xy)
-            d = d / max(np.linalg.norm(d), 1e-9)
-            mm = max(10.0, EDGE_MM + 10 - self._edge_mm(name, s))
-            print(f"reset: {name}, {self._edge_mm(name, s):.0f} mm from the frame: moving it {mm:.0f} mm in", flush=True)
-            if name == "rope":
-                self.rope_drag(0, tuple(d * mm * cf.MM))
-            else:
-                ways = [lambda: self.slide(name, d, mm), lambda: self.push(name, d, mm)]
-                if name == "slot":
-                    ways.reverse()
-                if name != "pan":
-                    ways.append(lambda: self.pick_place(name, self._free_spot(name)))
-                for way in ways:  # each with the object still on the glass (one given up may have moved it)
-                    if self._on_glass(name, say=False) is None or way():
-                        break
-            problems = self.scene_check()
+        """Make the scene fit for play (Kei, 2026-11-27: with as little moving as possible; 2026-11-30: automatic for
+        most scenes, not solved case by case): one action at a time for the first object the scene check names that
+        has one (`_reset_step`: a move of it, or of what blocks every move of it), then the scene is checked again; at
+        most RESET_ACTIONS actions. Returns the problems left (none: fit). An object not on the glass cannot be brought
+        back here: it stays a problem, for a person. The pan is never carried (by its handle it tilts), only slid or
+        pushed. `scripts/debug/reset_replay.py` runs this on saved scenes offline."""
+        problems = self.scene_check()
+        self._done = []
+        try:
+            for _ in range(RESET_ACTIONS):
+                if not any(self._reset_step(p.split(":")[0]) for p in problems):  # the first object with an action
+                    break
+                problems = self.scene_check()
+        finally:
+            self._done = None
         return problems
 
     def _edge_mm(self, name: str, s) -> float:
@@ -533,16 +616,9 @@ class Primitives:
         w = np.array([PLAY_WEIGHTS[k] for k, _ in mine], float)
         return mine[rng.choice(len(mine), p=w / w.sum())]
 
-    def grasp(self, name: str, make_room: bool = True, along_mm: float | None = None, lift: bool = True) -> bool:
-        """Open, go down around `name`, close, lift. A cube is taken with the tips along one of its sides, the pan
-        by its handle (8 mm wide). `lift=False`: stop once it is clamped, at the bottom (`slide`); the pan may then
-        also be clamped by its round part (20 mm) with the gripper opened to WIDE_OPEN (24.7 mm between the tips; 22.5
-        at the usual open is too little) when no handle spot fits, as with the handle at the frame (Kei, 2026-11-27;
-        prim_26). It does not lift that way (prim_27: rose 5 px), so a lifting grasp never takes it."""
-        self._lifted = None
-        s = self._on_glass(name)
-        if s is None:
-            return False
+    def _grasp_spots(self, name: str, s, lift: bool = True, along_mm: float | None = None) -> list:
+        """Where the tips may go down around `name` (state `s`), in the order tried: (midpoint, gripper axis rad,
+        opening). `lift=False` (a clamp at the bottom) adds the pan's round part."""
         c = np.array(s.xy, float)
         if name == "pan":
             disc, u = _pan_handle(s.footprint_xy)
@@ -554,9 +630,11 @@ class Primitives:
             # a tip lands on the handle); the filter picks
             fan = [1 / 2, 3 / 8, -3 / 8, 1 / 4, -1 / 4, 1 / 8, -1 / 8] + ([] if u is not None else [0])
             spots += [] if lift else [(disc, a + t, WIDE_OPEN) for t in np.pi * np.array(fan)]
+            spots += [] if lift else [(disc + h * cf.MM * np.array([-np.sin(t), np.cos(t)]), t, WIDE_OPEN)
+                                      for h in (k * sg for k in PAN_OFFSET_MM for sg in (1, -1)) for t in a + np.arange(0, np.pi, np.pi / 18)]
         elif name == "slot":  # across its 15 mm width, on one of its walls (the middle is only the 5 mm base under the notch)
             a = _rect_angle(s.footprint_xy)[0]
-            spots = [(c + k * cf.MM * np.array([np.cos(a), np.sin(a)]), a + np.pi / 2)
+            spots = [(c + k * cf.MM * np.array([np.cos(a), np.sin(a)]), a + np.pi / 2, self.open)
                      for k in ([along_mm] if along_mm is not None else [SLOT_WALL_MM, -SLOT_WALL_MM])]
         else:
             # Near the frame the tips go along it: the open tips reach 16 mm either way and would be over the frame
@@ -570,22 +648,34 @@ class Primitives:
             if at_x != at_y:  # one frame side: the direction along that side first
                 ths.sort(key=lambda t: abs(np.sin(t)) if at_x else abs(np.cos(t)), reverse=True)
             c += EDGE_SHIFT_MM * cf.MM * np.array([int(c[0] < x0 + near) - int(c[0] > x1 - near), int(c[1] < y0 + near) - int(c[1] > y1 - near)])
-            spots = [(c, t) for t in ths]
+            spots = [(c, t, self.open) for t in ths]
+        return spots
+
+    def grasp(self, name: str, make_room: int = 1, along_mm: float | None = None, lift: bool = True) -> bool:
+        """Open, go down around `name`, close, lift. A cube is taken with the tips along one of its sides, the pan
+        by its handle (8 mm wide). `lift=False`: stop once it is clamped, at the bottom (`slide`); the pan may then
+        also be clamped by its round part (20 mm) with the gripper opened to WIDE_OPEN (24.7 mm between the tips; 22.5
+        at the usual open is too little) when no handle spot fits, as with the handle at the frame (Kei, 2026-11-27;
+        prim_26). It does not lift that way (prim_27: rose 5 px), so a lifting grasp never takes it."""
+        self._lifted = None
+        s = self._on_glass(name)
+        if s is None:
+            return False
+        spots = self._grasp_spots(name, s, lift, along_mm)
         # Ask the filter before moving: take the first spot and direction in which the open tips can go down around the cube
         # (another may put a tip on the rope or a neighbour). If none can, give up without moving.
-        reasons = []
-        for c, th, *wide in spots:
-            rot, grip = (th % np.pi) / np.pi, wide[0] if wide else self.open
-            over = [*self._cmd(c, rot).values(), 1.0, rot, grip]
-            verdict = cf.check(over, [*over[:2], 0.0, rot, grip], self.env.states)
+        ways = []
+        for c, th, grip in spots:
+            rot = (th % np.pi) / np.pi
+            verdict = self._lower(c, th, grip)
             if verdict.allowed:
                 break
-            reasons.append(verdict.reason)
+            ways.append((self._fingers(c, th, grip), verdict.reason, cf.LOWER_MM + UNBLOCK_MARGIN_MM))
         else:
-            # clutter: push it or a neighbour apart once, then try again (no use when only the frame is in the way)
-            if make_room and any("frame" not in r for r in reasons) and self._make_room(name, reasons, [sp[0] for sp in spots]):
-                return self.grasp(name, make_room=False, lift=lift)
-            print(f"grasp {name}: no room for the tips ({verdict.reason}), not tried", flush=True)
+            # clutter: move what is in the way of most spots (`_unblock`), then try again (rounds left: make_room)
+            if make_room and self._unblock(name, ways):
+                return self.grasp(name, make_room=make_room - 1, lift=lift)
+            print(f"grasp {name}: no room for the tips ({ways[-1][1] if ways else 'no spot for it'}), not tried", flush=True)
             return False
         # close, then ease off and close again (Kei, 2026-11-26): a gripper stopped by a wide object gets a fresh command
         rng0 = self.u._gripper_range
@@ -833,7 +923,7 @@ class Primitives:
         with the one towards CENTRE; taken when the push fits and the rope has a spot with that object moved (Kei,
         2026-11-27: in play_1 the slot lay in the rope's bend, the frame outside it; towards the centre is often
         not possible there, the push would come down on the rope).
-        ponytail: only the pushed object's outline is moved, as in _make_room; what it pushes along is ignored."""
+        ponytail: only the pushed object's outline is moved, as in _unblock; what it pushes along is ignored."""
         names = [n for r in reasons if "onto " in r for n in r.split("onto ", 1)[1].split(", ") if n != "rope"]
         for n in sorted(set(names), key=names.count, reverse=True):
             s = self._on_glass(n, say=False)

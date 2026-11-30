@@ -40,6 +40,17 @@ def prim():
         setattr(cf, k, val)
 
 
+def _follow(prim):
+    """The mock scene moves with the primitives as the reset predicts (scripts/debug/reset_replay.py's `follow`)."""
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("reset_replay", Path(__file__).parents[1] / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    rr.follow(prim, prim.scene)
+    return rr
+
+
 def test_heights():
     assert abs(cf.tip_mm(z_for_tip(8.6)) - 8.6) < 1e-6 and z_for_tip(0.6) == 0.0
 
@@ -129,13 +140,14 @@ def test_objects_against_the_frame(prim):
     # 17 mm of glass behind the pan (robot20, 2026-11-26): a shorter run-up fits, the push is done
     prim.scene.clear(); prim.scene.update(pan=_obj(x0 + 27 * cf.MM, 0.5, 20, 7))
     assert prim.push("pan", (1, 0), 30)
-    # a cube against either frame is clamped (tips along the frame, a little towards the glass) and slid in; the mock's
-    # scene does not move, so the reset reports it still there
+    # a cube against either frame is clamped (tips along the frame, a little towards the glass) and slid in: the
+    # smallest move that clears the frame (a carry or a longer push would too)
+    _follow(prim)
     for x in (x0 + 5 * cf.MM, x1 - 5 * cf.MM):
         prim.scene.clear(); prim.scene.update(cube_blue=_obj(x, 0.5, 10, 10))
         prim.log.clear()
-        assert "cube_blue" in [p.split(":")[0] for p in prim.reset_objects()], prim.log[-3:]  # with the absent ones
-        assert ("slide cube_blue: slide", False) in prim.log
+        assert "cube_blue" not in [p.split(":")[0] for p in prim.reset_objects()], prim.log[-3:]  # only the absent ones
+        assert ("slide cube_blue: slide", False) in prim.log and not any(l.startswith(("push", "place")) for l, _ in prim.log)
         assert abs(prim.env.unwrapped._target_pos[3] - 0.5) < 1e-6  # tips along y, the frame's direction there
 
 
@@ -318,7 +330,8 @@ def test_slot_is_carried_across_its_width(prim):
     prim.scene.update(slot=_obj(x0 + 14 * cf.MM, 0.5, 25.5, 16, 15))
     assert not prim.push("slot", (1, 0), 30)
     prim.log.clear()
-    prim.reset_objects()  # a push first (Kei), which cannot get behind it here; then clamped across its width and slid
+    _follow(prim)
+    prim.reset_objects()  # no push gets behind it here: clamped across its width and slid
     assert ("slide slot: slide", False) in prim.log
     u = prim.env.unwrapped
     assert abs(u._target_pos[3] - 0.5) < 1e-6 and prim.env.held == []  # tips were separated along y, its width
@@ -492,28 +505,44 @@ def test_free_the_pan(prim):
     """The pan 8.5 mm from the frame, its handle along it, the slot by the handle and the blue cube against the round
     part (play_1 episode 10; Kei: clear the space near the pan first). The usual opening puts a tip on the frame and
     the narrower ones have the slot in the way; with two neighbours against it no single push leaves room all round
-    (the old rule). The slot is pushed away from the handle spot first, then the handle is clamped with a narrower
-    opening and the pan slid in. Play offers the pan a slide; by the frame only one away from it."""
+    (the old rule). What is in the way of most spots is moved first (`_unblock`), then the pan is clamped and slid in.
+    Alone, the pan is taken by its handle with a narrower opening. Play offers the pan a slide; by the frame only one
+    away from it."""
     y0, u = cf.GLASS[1], prim.env.unwrapped
     disc = np.array([0.33, y0 + 18.5 * cf.MM])
     prim.scene.update(pan=_pan(*(disc + (3.4 * cf.MM, 0)), ang=-0.19),
                       slot=_obj(disc[0] + 15 * cf.MM, disc[1] + 23 * cf.MM, 15, 16, 25.5),
                       cube_blue=_obj(disc[0] - 2 * cf.MM, disc[1] + 19 * cf.MM, 15, 15))
-    push = prim.push
-    def push_moves(n, d, mm):  # the mock scene follows a push: the pushed outline moves
-        ok = push(n, d, mm)
-        s, v = prim.scene[n], np.asarray(d, float) / np.linalg.norm(d) * mm * cf.MM
-        s.footprint_xy, s.xy = s.footprint_xy + v, tuple(np.add(s.xy, v))
-        return ok
-    prim.push = push_moves
-    grips, step = [], prim.env.step
-    prim.env.step = lambda a: (grips.append(float(u._target_pos[4] + a[4])), step(a))[1]
+    _follow(prim)
     assert prim.slide("pan", (0, 1), 12)
     labels = [l for l, _ in prim.log]
-    assert labels.index("push slot: push") < labels.index("grasp pan: close") < labels.index("slide pan: slide")
-    assert prim.closed < max(grips[labels.index("push slot: up"):]) < prim.open  # a narrower opening on the handle
+    pushed = [i for i, l in enumerate(labels) if l.endswith(": push") and not l.startswith("push pan")]
+    assert pushed and pushed[0] < labels.index("grasp pan: close") < labels.index("slide pan: slide"), labels
+    prim.scene.clear(); prim.scene.update(pan=_pan(*(disc + (3.4 * cf.MM, 0)), ang=-0.19))  # alone, by the frame again
+    first = next(sp for sp in prim._grasp_spots("pan", prim.scene["pan"], lift=False) if prim._lower(*sp).allowed)
+    assert prim.closed < first[2] < prim.open  # the handle, opened less than usual
     # play: the pan gets slides, and by the frame only away from it
     rng = np.random.default_rng(0)
-    picks = [prim.random_primitive(rng) for _ in range(40)]
+    picks = [pk for _ in range(40) if (pk := prim.random_primitive(rng))]  # None: no draw kept it in this time
     slides = [a for k, a in picks if k == "slide"]
     assert slides and all(a[0] == "pan" and a[1][1] * a[2] > 6 for a in slides)
+
+
+def test_reset_replay():
+    """The reset on scenes saved on the robot (tests/data/reset_scenes, scripts/debug/reset_replay.py): every one but
+    the cube lying on the slot is made fit, each with moves the filter allows as the scene is then (Kei, 2026-11-30:
+    the reset must work by itself). play_1 episodes 9-11 and prim_31: the pan 6.5 to 10 mm from the frame, the slot and
+    the blue cube against it; prim_28: the pan at the frame."""
+    import importlib.util
+    from pathlib import Path
+    here = Path(__file__).parent
+    spec = importlib.util.spec_from_file_location("reset_replay", here.parent / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    for path in sorted((here / "data/reset_scenes").glob("*.npz")):
+        before, after, moves = rr.replay(path, say=False)
+        assert before, path.name  # each was unfit
+        if path.name == "prim29.npz":  # a cube on top of the slot, not in its notch: not handled yet, a person
+            assert after == ["cube_blue: stacked on slot"] and not moves
+        else:
+            assert after == [] and moves, (path.name, after, moves)

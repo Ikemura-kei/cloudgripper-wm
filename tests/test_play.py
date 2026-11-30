@@ -118,3 +118,12 @@ def test_collect_uses_the_real_self_check_signature(setup, monkeypatch):
     monkeypatch.setattr(sc, "self_check", lambda p, ref=None, out=None, record=False: (seen.update(ref=ref, out=out), ("fail", ["x"]))[1])
     collect(prim, rec, out, 1, np.random.default_rng(0))
     assert seen["ref"] is None and str(seen["out"]).endswith("self_checks/000_b")
+
+
+def test_unfit_scene_is_saved(setup):
+    """A scene the check finds unfit is saved before the reset, and again after one that leaves problems: cases for
+    scripts/debug/reset_replay.py (Kei, 2026-11-30: the reset must work by itself)."""
+    prim, rec, scene, out = setup
+    scene["pan"] = SimpleNamespace(status="unaccounted", on=None, height_mm=7, inferred_xy=None, footprint_xy=None)
+    collect(prim, rec, out, 1, np.random.default_rng(4), check=lambda p, ref=None, out=None: ("pass", ["ok"]))
+    assert sorted(p.name for p in (out / "reset_scenes").glob("*.npz")) == ["ep_00000_after.npz", "ep_00000_before.npz"]

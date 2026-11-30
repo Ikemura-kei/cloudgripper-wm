@@ -735,12 +735,23 @@ lands on the target; the gripper is binary, Kei: always all of it in a move's fi
 the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need the env's limit raised. Without rng
 (supervised runs, tests): equal steps, one axis group a move.
 
-- `reset_objects` makes the scene fit with as little moving as possible (Kei, 2026-11-27, after prim_28): only the
-  objects `scene_check` names, one at a time, the scene checked again after each; it returns the problems left. A
-  rigid object is moved just clear of the frame (EDGE_MM + 10 mm, towards the centre): slid, else pushed, else
-  carried to a free spot; the slot is pushed first (Kei); the pan is never carried (by its handle it tilts, the
-  round part being the heavy end). The rope is dragged in. Objects not on the glass stay a problem (a person).
-  prim_28, the old reset (everything more than 21 mm from the centre carried there): the pan tilted, the slot and
+- `reset_objects` is a closed-loop planner (Kei, 2026-11-30: reset problem solving must be automatic for most scenes,
+  not solved case by case; before, each failed scene got its own rule). One action at a time for the first object
+  `scene_check` names that has one, then the scene is checked again; at most `RESET_ACTIONS` (8); it returns the
+  problems left. `_reset_step(name)`: of the moves of the object the filter allows now (slid from the first clamp
+  spot that fits, towards the centre or up to 60 deg off; a carried cube taken to a free spot; pushed the distance
+  it needs or `RESET_PUSH_MM` 30 in 24 directions), the one predicted to leave it nearest EDGE_MM + 5 mm from the
+  frame (farther counts the same), then the smallest. None allowed: `_unblock` moves what blocks most of them. A move
+  that failed, or was done twice, is not planned again in that reset. The rope is dragged in from either end. The pan
+  is never carried (by its handle it tilts). Objects not on the glass (a cube lying on the slot, not in its notch)
+  stay a problem, for a person. Planning takes 4 to 8 s a step here (filter checks of ~90 pan spots, 48 pushes).
+  prim_31: the pan 6.5 mm from the frame had no clamp even alone; the planner found the one push that fit, 30 mm
+  almost along the frame (15 deg off), which leaves it 12 mm out.
+  `scripts/debug/reset_replay.py SCENES.npz` runs the reset offline on saved scenes (the mock scene follows each move
+  as the planner predicts: `follow`); the collection saves every unfit scene (`reset_scenes/`), and the ones a reset
+  failed on go to `tests/data/reset_scenes/` (`test_reset_replay`). 2026-11-30: 5 of 6 solved; prim29 (a cube on the
+  slot) is not.
+  prim_28, the first reset (everything more than 21 mm from the centre carried there): the pan tilted, the slot and
   rope were pushed to the frame, and the white cube was put on the pan.
 - `_free_spot` measures to the whole outline (corners only put that cube by the pan's edge) and returns None when no
   place is free; `pick_place` and `place` then give up. Given up while holding: at the bottom it lets go where it is,
@@ -757,12 +768,14 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   neither carry nor push 20 mm towards the centre first. No handle seen in the mask: round part only.
   The handle is tried at the usual opening, then at `PAN_HANDLE_OPEN` 0.6 and 0.55 (play_1 episodes 9-10: with the pan
   8.5 mm from the frame the frame-side tip came down on the frame; at 7 mm, episode 11, nothing fits: a person).
-  When no spot has room for the tips, `_make_room` first takes the spot with the fewest objects in the way, none of
-  them the frame or the object itself, and moves each away from it (`_move_away`: a push straight away or up to 90 deg
-  off, 25 mm or 12.5 mm; the rope is dragged away). Kei, 2026-11-27: clear the space near the pan first (episode 10:
-  the slot by the handle and the blue cube against the pan, no single push left room all round). Else it pushes the
-  object or a rigid neighbour 25 mm. Every push is asked of the filter before anything moves; then the grasp is tried
-  once more.
+  A clamp may also take the round part off its centre (`PAN_OFFSET_MM` 1.5 and 3 mm, Kei 2026-11-30,
+  assets/pan_grasp.png): the chord between the tips is shorter than the diameter, so the wide-open tips fit where a
+  centred clamp does not (prim_31's pan alone: 44 off-centre spots fit, no centred one). Friction is unmeasured.
+  When no spot has room for the tips, `_unblock` moves one object out of the way of as many spots as it can: each
+  object a filter reason names (not the frame or the object itself), pushed 25 or 12.5 mm in 12 directions, a cube
+  also carried to a free spot, the rope dragged away; predicted by shifting its outline, ranked by spots freed, the
+  best asked of the filter first. Then the grasp is tried once more (`make_room` rounds, default 1). Kei,
+  2026-11-27: clear the space near the pan first.
 - A grasp closes, eases off by `RECLOSE_EASE` and closes again (a fresh command to a gripper stopped by a wide
   object), then checks in the top view that the object rose with the lift (`LIFT_RISE_PX`); if not, it opens (which
   clears "holding") and gives up. Before lowering what is held (`place`, `cube_into_slot`) `_still_held` checks that
@@ -787,8 +800,7 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   for the rope: fully open, the far tip came down on the pan or slot beside it (play_1 episode 9). Closed across the
   rope at the glass, the rope counts as held (the filter's clamp test misses it: its mask breaks up under the fingers;
   episode 7 the gripper rose with the rope in it). `away_from=(x, y)`: the spot nearest that point, dragged away from
-  it (straight, else up to 90 deg off, the first the filter allows); a grasp with the rope under its tips does this
-  first (`_make_room`; Kei: clear the space near the pan, episode 9 stopped with the pan 9.5 mm from the frame).
+  it (straight, else up to 90 deg off, the first the filter allows); `_unblock` uses it when the rope is in the way.
 - Play pushes keep everything the pushed object touches (rope aside) EDGE_MM + 5 mm from the frame too (episode 8: a
   slot push took the pan along to the frame).
   No spot: a 25 mm push of the object most often under the tips, in the first of eight directions (towards the
@@ -850,7 +862,9 @@ frame 0.1 px, tilt 0.3 deg off; stuck axes simulated from the reference pictures
 
 Unattended play-data collection (Kei, 2026-11-27): episodes of 3 to 6 primitives from `random_primitive`, no new
 primitive after 300 recorded steps; the scene check before each episode (reset once; then stop for a person if an
-object is missing or off the glass, while one still near the frame is logged and play goes on, Kei 2026-11-27); the
+object is missing or off the glass, while one still near the frame is logged and play goes on, Kei 2026-11-27; the
+unfit scene is saved to `reset_scenes/ep_NNNNN_before.npz`, and `_after.npz` when the reset left problems, for
+`scripts/debug/reset_replay.py`); the
 self-check at the start, every 15 episodes and after a surprise (`Primitives.surprise`: not lifted, dropped, closed
 on nothing), once more on failure, then stop. A stop raises the arm, opens the gripper and returns the reason. Only
 the primitives' steps are recorded. `scripts/data/collect_play.py --out SESSION --episodes N [--seed S] [--no-window]`

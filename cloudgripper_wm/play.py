@@ -27,6 +27,8 @@ The session folder `out`:
                                             unchanged (Kei, 2026-11-27)
                              states/NNNN.npz  the tracker's states with masks per frame (`save_states`)
     self_checks/NNN_a/       each self-check's folder (`self_check`)
+    reset_scenes/ep_NNNNN_before.npz, _after.npz  the tracker's states when the scene check found the scene unfit, and
+                             after a reset that left problems: cases for scripts/debug/reset_replay.py (Kei, 2026-11-30)
 Training data is made from frames and steps.npz only (`scripts/data/play_to_lance.py`); the rest is diagnostics
 (Kei, 2026-11-27: kept, apart from the training data).
 """
@@ -124,6 +126,11 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
                 return True
         return False
 
+    def save_scene(name: str) -> None:  # the tracker's states, for replaying the reset offline (reset_replay.py)
+        from cloudgripper_wm.perception.scene_tracker import save_states  # here: that module loads torch
+        (out / "reset_scenes").mkdir(exist_ok=True)
+        save_states(out / "reset_scenes" / f"{name}.npz", prim.env.states)
+
     prim.rng = rng  # varied step sizes and merged moves (Primitives.goto, _run; Kei, 2026-11-27)
     first = len(list((out / "episodes").glob("ep_*")))
     log("session", episodes=episodes, first=first)
@@ -136,8 +143,11 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
         problems = prim.scene_check()
         if problems:
             log("scene_check", episode=ep, problems=problems)
-            problems = prim.reset_objects()  # fixes the named objects, checking the scene after each
+            save_scene(f"ep_{ep:05d}_before")
+            problems = prim.reset_objects()  # one action at a time, checking the scene after each
             log("reset", episode=ep, problems_left=problems)
+            if problems:  # a scene the reset could not fix: a case for scripts/debug/reset_replay.py and the tests
+                save_scene(f"ep_{ep:05d}_after")
             # only what needs a person stops it: an object missing or off the glass. One left near the frame is logged
             # and play goes on (Kei, 2026-11-27: play_1 stopped on the pan 9 mm from the frame, limit 10)
             hard = [p for p in problems if "mm from the frame" not in p]
