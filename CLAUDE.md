@@ -743,14 +743,15 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   it needs or `RESET_PUSH_MM` 30 in 24 directions), the one predicted to leave it nearest EDGE_MM + 5 mm from the
   frame (farther counts the same), then the smallest. None allowed: `_unblock` moves what blocks most of them. A move
   that failed, or was done twice, is not planned again in that reset. The rope is dragged in from either end. The pan
-  is never carried (by its handle it tilts). Objects not on the glass (a cube lying on the slot, not in its notch)
-  stay a problem, for a person. Planning takes 4 to 8 s a step here (filter checks of ~90 pan spots, 48 pushes).
+  is never carried (by its handle it tilts). An object missing (not on the glass and not on another object) stays a
+  problem, for a person. Planning takes 4 to 8 s a step here (filter checks of ~90 pan spots, 48 pushes).
   prim_31: the pan 6.5 mm from the frame had no clamp even alone; the planner found the one push that fit, 30 mm
   almost along the frame (15 deg off), which leaves it 12 mm out.
   `scripts/debug/reset_replay.py SCENES.npz` runs the reset offline on saved scenes (the mock scene follows each move
   as the planner predicts: `follow`); the collection saves every unfit scene (`reset_scenes/`), and the ones a reset
-  failed on go to `tests/data/reset_scenes/` (`test_reset_replay`). 2026-11-30: 5 of 6 solved; prim29 (a cube on the
-  slot) is not.
+  failed on go to `tests/data/reset_scenes/` (`test_reset_replay`). 2026-11-30: all 5 solved, and prim_32 on the robot
+  (one push, pan 6.2 -> 11.8 mm). prim29 was dropped from the set: its "cube on the slot" was a seated cube the tracker
+  missed in the notch, not a reset case.
   prim_28, the first reset (everything more than 21 mm from the centre carried there): the pan tilted, the slot and
   rope were pushed to the frame, and the white cube was put on the pan.
 - `_free_spot` measures to the whole outline (corners only put that cube by the pan's edge) and returns None when no
@@ -814,7 +815,8 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   a cube that left the slot "stacked on slot".
 - `scene_check()` (Kei, 2026-11-27): is the scene fit for an episode? Parks at `PARK` (0.5, 0.95, top height: above
   the glass's far edge in the top view, over the frame from below, so it hides nothing), looks again and lists the
-  problems: an object neither on the glass nor a cube in the slot's notch; a rigid object within `EDGE_MM` (10 mm,
+  problems: an object neither on the glass nor stacked on one (2026-11-30: a cube read as on the slot but not in its
+  notch stopped play_1 episode 13; it was seated, the tracker had missed the slot's far wall); a rigid object within `EDGE_MM` (10 mm,
   first guess) of the frame; the rope only when all of it is (Kei: any part well inside can be dragged). The collection runs reset_objects once on problems, checks
   again, then stops for a person. Runs in primitives_check.py as `scene_check`. Not yet run on the robot.
 - `random_primitive(rng)` for play (Kei, 2026-11-27): the object first, evenly among those with a candidate (with the

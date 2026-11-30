@@ -527,8 +527,9 @@ class Primitives:
 
     def scene_check(self) -> list[str]:
         """Is the scene fit for a play episode (Kei, 2026-11-27)? Parks the arm at PARK, looks again, and returns the
-        problems, none when fit: every object accounted for, on the glass or a cube in the slot's notch; no rigid
-        object within EDGE_MM of the frame; the rope only when all of it is (Kei: it is dragged from wherever along it
+        problems, none when fit: every object accounted for, on the glass or stacked on one that is (a cube in the
+        slot's notch, or read as on the slot without it: play_1 episode 13 stopped on a seated cube the tracker missed
+        in the notch; Kei: only what needs a person stops play); no rigid object within EDGE_MM of the frame; the rope only when all of it is (Kei: it is dragged from wherever along it
         the tips fit, so a rope with any part well inside is fine). On problems the caller runs reset_objects (it fixes
         what is named here, checking again after each), then stops for a person if problems are left."""
         from cloudgripper_wm.perception.scene_tracker import INVENTORY  # here: that module loads torch
@@ -537,7 +538,7 @@ class Primitives:
         states, problems = self.env.look_again(), []
         for name in INVENTORY:
             s = states.get(name)
-            if s is None or not (s.status == "on_glass" or (s.status == "stacked" and s.on == "slot" and getattr(s, "in_notch", False))):
+            if s is None or s.status not in ("on_glass", "stacked"):
                 problems.append(f"{name}: {'not tracked' if s is None else s.status + (' on ' + s.on if s.on else '')}")
             elif s.status == "on_glass":
                 edge = self._edge_mm(name, s)

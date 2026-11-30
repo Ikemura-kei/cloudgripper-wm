@@ -144,3 +144,24 @@ def test_handoff_updates_only_after_a_prompt():
     tr._update = lambda: calls.append(1)
     tr._handoff(None)
     assert calls == []
+
+
+def test_cube_in_the_notch_far_wall_found_at_any_distance(monkeypatch):
+    """play_1 episode 13 (2026-11-30): seen near the camera, the slot's top-view mask was the near wall alone and the
+    far wall ~90 px away, beyond NOTCH_RED_REACH_PX: the seated cube scored 0.60 and the collection stopped. The far
+    wall's red is searched within NOTCH_REACH_CUBES of the cube's sides too."""
+    from types import SimpleNamespace
+    tr = st.SceneTracker.__new__(st.SceneTracker)
+    tr.base, tr.top = SimpleNamespace(masks={}), SimpleNamespace(masks={})
+    tr._top_sat, tr._top_hsv, tr.H = None, np.zeros((720, 1280, 3), np.uint8), np.eye(3)
+    tr._px_to_xy = lambda pts: np.asarray(pts, float).reshape(-1, 2) / 1000
+    tr.states = {n: st.ObjectState(n, "unaccounted") for n in st.INVENTORY}
+    m = lambda shape, y, x, h, w: np.pad(np.ones((h, w), bool), ((y, shape[0] - y - h), (x, shape[1] - x - w)))
+    tr.base.masks["slot"] = m((480, 640), 200, 300, 56, 86)
+    tr.top.masks.update(slot=m((720, 1280), 360, 680, 80, 30), cube_blue=m((720, 1280), 366, 609, 68, 68))  # near wall only
+    tr._top_hsv[360:440, 560:595] = (2, 220, 200)  # the far wall: slot red, 85 px from the near wall's mask
+    s = tr._update()["cube_blue"]
+    assert s.status == "stacked" and s.on == "slot" and s.in_notch
+    monkeypatch.setattr(st, "NOTCH_REACH_CUBES", 0.0)  # the old fixed 60 px
+    tr.states = {n: st.ObjectState(n, "unaccounted") for n in st.INVENTORY}
+    assert not tr._update()["cube_blue"].in_notch

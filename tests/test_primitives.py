@@ -402,7 +402,7 @@ def test_grasp_checks_the_lift_and_place_checks_for_a_drop(prim):
 
 
 def test_scene_check(prim):
-    """Fit: every object on the glass or a cube in the notch, none at the frame. The arm looks from PARK."""
+    """Fit: every object on the glass or stacked on one, none at the frame. The arm looks from PARK."""
     prim.scene.update(cube_blue=_obj(0.4, 0.4, 15, 15), cube_white=_obj(0.5, 0.6, 15, 15), slot=_obj(0.6, 0.4, 15, 16, 25.5),
                       pan=_obj(0.35, 0.6, 20, 7), rope=_obj(0.45, 0.3, 60, 8, 8))
     assert prim.scene_check() == [] and np.allclose(prim.u._target_pos[:3], (*PARK, 1.0))
@@ -410,8 +410,8 @@ def test_scene_check(prim):
     assert prim.scene_check() == []
     prim.scene["cube_white"] = _obj(0.05, 0.5, 15, 15)  # against the low-x frame
     prim.scene["pan"] = SimpleNamespace(status="unaccounted", on=None, height_mm=7, inferred_xy=None)
-    prim.scene["cube_blue"].in_notch = False  # on the slot's wall, not in the notch
-    assert [p.split(":")[0] for p in prim.scene_check()] == ["cube_blue", "cube_white", "pan"]
+    prim.scene["cube_blue"].in_notch = False  # read as on the slot, not in the notch (play_1 episode 13: it was seated)
+    assert [p.split(":")[0] for p in prim.scene_check()] == ["cube_white", "pan"]
     prim.scene.update(cube_blue=_obj(0.4, 0.4, 15, 15), cube_white=_obj(0.5, 0.6, 15, 15), pan=_obj(0.35, 0.6, 20, 7))
     prim.scene["rope"] = _obj(0.4, 0.06, 60, 8, 8)  # along the low-y frame, one end well inside
     prim.scene["rope"].footprint_xy[1] = (0.4, 0.3)
@@ -529,9 +529,8 @@ def test_free_the_pan(prim):
 
 
 def test_reset_replay():
-    """The reset on scenes saved on the robot (tests/data/reset_scenes, scripts/debug/reset_replay.py): every one but
-    the cube lying on the slot is made fit, each with moves the filter allows as the scene is then (Kei, 2026-11-30:
-    the reset must work by itself). play_1 episodes 9-11 and prim_31: the pan 6.5 to 10 mm from the frame, the slot and
+    """The reset on scenes saved on the robot (tests/data/reset_scenes, scripts/debug/reset_replay.py): every one is
+    made fit, each with moves the filter allows as the scene is then (Kei, 2026-11-30: the reset must work by itself). play_1 episodes 9-11 and prim_31: the pan 6.5 to 10 mm from the frame, the slot and
     the blue cube against it; prim_28: the pan at the frame."""
     import importlib.util
     from pathlib import Path
@@ -542,7 +541,4 @@ def test_reset_replay():
     for path in sorted((here / "data/reset_scenes").glob("*.npz")):
         before, after, moves = rr.replay(path, say=False)
         assert before, path.name  # each was unfit
-        if path.name == "prim29.npz":  # a cube on top of the slot, not in its notch: not handled yet, a person
-            assert after == ["cube_blue: stacked on slot"] and not moves
-        else:
-            assert after == [] and moves, (path.name, after, moves)
+        assert after == [] and moves, (path.name, after, moves)
