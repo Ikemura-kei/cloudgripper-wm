@@ -139,7 +139,10 @@ the pan is good to about half a cube and its angle is not estimated; it is not a
   the slot; episode 4: the same while the slot was pushed). A cube
   lifted out of the notch by a grasp also reads as still there until the top view sees it again. One picture that puts
   it elsewhere is doubted (kept in the notch, `doubt`); a second in a row is believed (play_1 episode 3: for one frame
-  the blue cube was "stacked on pan", the pan grew by a cube and a push was refused).
+  the blue cube was "stacked on pan", the pan grew by a cube and a push was refused). Only a clear picture counts,
+  one that sees at least `NOTCH_SEEN_FRAC` (0.6) of a whole cube; one that sees less keeps it in the notch however
+  many come (play_1 episode 15, 2026-11-30: the park passed over the slot with most of the cube hidden, it read as
+  lying on the slot, 26 mm, above the tips at the top height minus `CLEAR_MM`, and the filter held the arm there).
 - A status changes only by what the masks show. `refresh` is what adds an object that newly appears on the glass
   (a cube that fell off the pan); between refreshes such a cube stays `stacked` or becomes `unaccounted`.
 

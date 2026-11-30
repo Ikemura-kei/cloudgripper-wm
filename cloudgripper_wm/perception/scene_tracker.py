@@ -59,6 +59,8 @@ HIDDEN_KEEP_PX = 12  # an object on the glass that vanishes from below keeps its
                      # within this of where it was when last seen from below
 HIDDEN_INSIDE = 0.95  # ... or while this share of it lies within that mask (+4 px): the arm covers part of it (play_1
                       # episode 3: fingers 3 mm from the white cube hid half of its top, the centre moved 15 px)
+NOTCH_SEEN_FRAC = 0.6  # a cube read in the slot's notch is believed out of it only when the top view sees this share of
+                       # a whole cube (AREA_PX): less, and the arm hides the slot's walls too (play_1 episode 15)
 IN_NOTCH_FRAC = 0.8  # share of a cube's top-view mask inside the slot's outline for it to count as in the notch
 NOTCH_RED_REACH_PX = 60  # slot-red pixels this near the slot's mask count as the slot (its other wall). prim_29: seen
                          # along the notch, the back wall lay over 20 px (the old reach) above the front one, the
@@ -637,12 +639,16 @@ class SceneTracker:
                 else:
                     s.inferred_px = tuple(b[0])
                 s.inferred_xy = tuple(float(v) for v in self._px_to_xy([s.inferred_px])[0])
-            if was_in_notch and name in top_seen and not (s.status == "stacked" and s.on == "slot" and s.in_notch) and not prev.doubt:
+            clear = name in top_seen and top_seen[name].sum() >= NOTCH_SEEN_FRAC * AREA_PX["cube"][1]
+            if was_in_notch and name in top_seen and not (s.status == "stacked" and s.on == "slot" and s.in_notch) and (not clear or not prev.doubt):
                 # one picture says it left the notch and nothing sees it on the glass: kept for this picture (play_1
                 # episode 3: for one frame the arm near the slot made the blue cube "stacked on pan", the pan grew by a
-                # cube and a push was refused); a second in a row is believed (a refresh looks twice)
+                # cube and a push was refused); a second clear one in a row is believed (a refresh looks twice). Not
+                # clear (most of the cube hidden): kept, however long (play_1 episode 15, 2026-11-30: the park passed
+                # over the slot, the seated cube read as lying on it, 26 mm, above the tips at the top height, and the
+                # filter held the arm there for good)
                 in_the_notch()
-                s.doubt = True
+                s.doubt = clear or prev.doubt
             self.states[name] = s
         return self.states
 

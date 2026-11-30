@@ -119,8 +119,14 @@ def test_cube_in_the_notch_hidden_from_above_stays():
     tr.top.masks["cube_blue"] = np.zeros((720, 1280), bool)  # the arm over the slot
     s1 = tr._update()["cube_blue"]
     assert s1.status == "stacked" and s1.in_notch and s1.inferred_xy == s0.inferred_xy
-    # one picture puts it elsewhere (the arm near the slot): kept, in doubt; a second one in a row is believed
-    tr.top.masks["cube_blue"] = sq((720, 1280), 600, 900, 40)
+    # pictures that see little of it elsewhere (the arm over the slot hides most of it and the walls): kept, however
+    # many (play_1 episode 15: the park over the slot read it as lying on the slot and the filter held the arm there)
+    tr.top.masks["cube_blue"] = sq((720, 1280), 600, 900, 30)  # 900 px: under NOTCH_SEEN_FRAC of a whole cube
+    for _ in range(3):
+        s = tr._update()["cube_blue"]
+        assert s.status == "stacked" and s.in_notch and not s.doubt
+    # one clear picture puts it elsewhere (the arm near the slot): kept, in doubt; a second one in a row is believed
+    tr.top.masks["cube_blue"] = sq((720, 1280), 600, 900, 60)
     s2 = tr._update()["cube_blue"]
     assert s2.status == "stacked" and s2.in_notch and s2.doubt
     assert not tr._update()["cube_blue"].in_notch
