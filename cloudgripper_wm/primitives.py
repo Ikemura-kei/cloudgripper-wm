@@ -1158,9 +1158,11 @@ class Primitives:
             and self._let_go("rope onto slot") and self.goto("rope onto slot: up", z=1.0)
 
     def rope_off_slot(self, end: int = 0) -> bool:
-        """Grasp the rope where it is nearest the slot, raise it, carry it ROPE_OFF_MM away from the slot (straight
-        away, else up to 90 deg off: the first place the filter lets it down), put it down and let go (Kei,
-        2026-12-01: raise and drag)."""
+        """Grasp the rope where it is nearest the slot, raise it, carry it ROPE_OFF_MM (or two thirds of that) in
+        one of 12 directions, put it down and let go (Kei, 2026-12-01: raise and drag). Of the carries the filter
+        lets down that bring the rope no nearer the slot (5 mm spared), the one ending farthest from it: sideways
+        also drags the part over the slot across its top (prim_35: by the frame corner nothing straight away was
+        left)."""
         slot = self._on_glass("slot")
         if slot is None or self._on_glass("rope") is None:
             return False
@@ -1169,15 +1171,21 @@ class Primitives:
             print("rope off slot: no grasp spot on the rope, not tried", flush=True)
             return False
         p, rot, k, grip = spot
-        t0 = np.arctan2(*(p - np.asarray(slot.xy, float))[::-1])
-        for a in (0, 1, -1, 2, -2):
-            q = p + ROPE_OFF_MM * cf.MM * np.array([np.cos(t0 + a * np.pi / 4), np.sin(t0 + a * np.pi / 4)])
-            top = [*self._cmd(q, rot).values(), 1.0, rot, self.closed]
-            if cf.check(top, [*top[:2], 0.0, rot, self.closed], self.env.states, ["rope"]).allowed:
-                break
-        else:
-            print("rope off slot: nowhere away from the slot to put it down, not tried", flush=True)
+        c = np.asarray(slot.xy, float)
+        (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
+        best = None
+        for r in (ROPE_OFF_MM, ROPE_OFF_MM * 2 / 3):
+            for t in np.arange(12) * np.pi / 6:
+                q = p + r * cf.MM * np.array([np.cos(t), np.sin(t)])
+                gain = np.linalg.norm(q - c) - np.linalg.norm(p - c)
+                top = [*self._cmd(q, rot).values(), 1.0, rot, self.closed]
+                if gain > -5 * cf.MM and (best is None or gain > best[0]) and ax <= top[0] <= bx and ay <= top[1] <= by \
+                        and cf.check(top, [*top[:2], 0.0, rot, self.closed], self.env.states, ["rope"]).allowed:
+                    best = (gain, q)
+        if best is None:
+            print("rope off slot: nowhere to put it down that is not nearer the slot, not tried", flush=True)
             return False
+        q = best[1]
         return self._rope_grasp("rope off slot", p, rot, k, grip) \
             and self._run("rope off slot", [("raise", dict(z=1.0)), ("away from the slot", self._cmd(q, rot)), ("put down", dict(z=0.0))]) \
             and self._let_go("rope off slot") and self.goto("rope off slot: up", z=1.0)

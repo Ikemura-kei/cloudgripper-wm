@@ -648,6 +648,8 @@ def test_rope_grasped_where_it_goes_out_of_sight(prim):
     assert prim.goto("test: a step", x=0.4)  # the fixture wants at least one step sent
     spot = prim._rope_spot(0)
     assert not isinstance(spot, list), sorted(set(spot))
+    # prim_35: from that spot by the frame corner nothing straight away from the slot is left; a sideways carry is
+    assert prim.rope_off_slot(0) and ("rope off slot: put down", False) in prim.log
     # a bent rope (an L, legs 42 mm): spots on both legs, each on the rope
     fp = np.array([[0.3, 0.3], [0.6, 0.3], [0.6, 0.6], [0.6 - 8 * cf.MM, 0.6], [0.6 - 8 * cf.MM, 0.3 + 8 * cf.MM], [0.3, 0.3 + 8 * cf.MM]])
     path = _rope_path(fp)
