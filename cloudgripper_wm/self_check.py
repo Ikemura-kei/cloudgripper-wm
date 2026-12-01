@@ -163,7 +163,7 @@ def self_check(prim, ref=None, out=None, record: bool = False) -> tuple[str, lis
     with `ref`.
 
     `out` keeps everything for diagnosis (Kei, 2026-11-27): scene_start.npz (the tracker's states with their masks,
-    `save_states`), raw/ (every picture taken, retakes included, full size), log.jsonl (one line per picture: pose,
+    `save_states`) and scene_start_top.jpg, _base.jpg (the pictures they come from), raw/ (every picture taken, retakes included, full size), log.jsonl (one line per picture: pose,
     take, command, reported state, the numbers, what was wrong), one overlay per pose (top and base, reference-only
     masks magenta, this check's cyan, both white; "_FAIL" where the pose failed) and report.txt."""
     ref = Path(ref) if ref else REF_DIR / prim.env._name
@@ -172,6 +172,8 @@ def self_check(prim, ref=None, out=None, record: bool = False) -> tuple[str, lis
         (out / "raw").mkdir(parents=True, exist_ok=True)
         from cloudgripper_wm.perception.scene_tracker import save_states  # here: the module loads torch
         save_states(out / "scene_start.npz", prim.env.states)
+        for view in ("top", "base"):  # the pictures those states come from (2026-12-01: a cube not found at reset)
+            cv2.imwrite(str(out / f"scene_start_{view}.jpg"), getattr(prim.u, f"_last_{view}_img"))
     status, lines = _run(prim, ref, out, record)
     if out:
         (out / "report.txt").write_text("\n".join(lines + [f"== self-check: {status.upper()}"]) + "\n")

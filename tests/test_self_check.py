@@ -83,10 +83,10 @@ def test_record_then_check(prim, tmp_path):
     status, lines = self_check(prim, ref, out=tmp_path / "out")
     assert status == "pass", "\n".join(lines)
     o = tmp_path / "out"
-    assert len(list(o.glob("*.jpg"))) == 13 and any(l.startswith("down_open") for l in lines)
+    assert len(list(o.glob("[0-9]*.jpg"))) == 13 and any(l.startswith("down_open") for l in lines)
     log = [json.loads(l) for l in (o / "log.jsonl").read_text().splitlines()]
     assert len(log) == 13 and len(list((o / "raw").glob("*.jpg"))) == 26 and log[3]["label"] == "x+" and log[3]["claw"] == 1.0
-    assert (o / "scene_start.npz").exists() and "PASS" in (o / "report.txt").read_text()
+    assert (o / "scene_start.npz").exists() and (o / "scene_start_top.jpg").exists() and "PASS" in (o / "report.txt").read_text()
     assert prim.u._target_pos[2] == 1.0  # ends at the top height
 
     prim.look["pics"] = lambda: _pics(tilt=30)  # the gripper hangs tilted
