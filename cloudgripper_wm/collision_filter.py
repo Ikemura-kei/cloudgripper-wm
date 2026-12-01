@@ -71,6 +71,9 @@ ROPE_LOCAL_MM = 25.0  # only this much rope around the fingers is treated as pus
 STACK_GROW_MM = 10.0  # an object with a cube stacked on it grows by this much all round (one cube: see _obstacles)
 NOTCH_STACK_TOP_MM = 18.5  # a cube in the slot's notch: on its 5 mm floor, tilted at most until it wedges between
                            # the 13.5 mm walls (10 (cos t + sin t) <= 13.5), so its top is at most 5 + 13.5 mm
+CHANNEL_SHARE = 0.5  # a cube on the slot not in the notch, with this share of its top view inside the slot's outline:
+CHANNEL_STACK_TOP_MM = 19.2  # partly in the channel, tilted out of its open end (2026-12-01): at most on the 5 mm floor
+                             # and on edge, 5 + 10 sqrt 2. Less inside: lying on the slot, 16 + 10 mm
 SAMPLES = 8       # poses rasterised along one move
 
 _PX = 280  # grid cells per robot unit (0.5 mm)
@@ -177,6 +180,9 @@ def _obstacles(states, held=()) -> tuple[dict, dict]:
             # the top view puts inside the slot's outline (in its notch it cannot lean beside the slot).
             if getattr(s, "in_notch", False):
                 tops[s.on] = max(tops[s.on], NOTCH_STACK_TOP_MM)
+            elif s.on == "slot" and getattr(s, "notch_share", 0.0) >= CHANNEL_SHARE:  # it may stick out: grown
+                tops[s.on] = max(tops[s.on], CHANNEL_STACK_TOP_MM)
+                masks[s.on] = _grow(masks[s.on], STACK_GROW_MM)
             else:
                 tops[s.on] += s.height_mm
                 masks[s.on] = _grow(masks[s.on], STACK_GROW_MM)

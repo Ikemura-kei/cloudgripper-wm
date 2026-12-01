@@ -55,6 +55,17 @@ def test_rules():
     assert not cf.check(_pose(0.3, 0.3, z=0.2), _pose(0.3 + step, 0.3, z=0.5), lost).allowed
 
 
+def test_cube_on_the_slot():
+    """How tall the slot is with a cube on it: in the notch 18.5 mm; not in it but at least half inside the slot's
+    outline (tilted out of the channel's open end, 2026-12-01) 19.2 mm and grown; less, lying on it: 26 mm, grown."""
+    for share, in_notch, top, grown in ((0.9, True, cf.NOTCH_STACK_TOP_MM, False), (0.72, False, cf.CHANNEL_STACK_TOP_MM, True),
+                                        (0.3, False, 26.0, True)):
+        sc = dict(slot=_obj(0.5, 0.5, 20, 16), cube_blue=SimpleNamespace(status="stacked", on="slot", height_mm=10, footprint_xy=None,
+                                                                          in_notch=in_notch, notch_share=share))
+        masks, tops = cf._obstacles(sc)
+        assert np.isclose(tops["slot"], top) and (masks["slot"].sum() > cf._raster([sc["slot"].footprint_xy]).sum()) == grown
+
+
 def test_heights():
     assert [cf.tip_mm(z) for z in (0.0, 0.5, 1.0)] == [6.0, 15.0, 22.0] and abs(cf.tip_mm(0.45) - 14.1) < 1e-9
 

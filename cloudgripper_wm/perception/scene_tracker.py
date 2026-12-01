@@ -112,6 +112,7 @@ class ObjectState:
     top_ref_mask: np.ndarray | None = None  # ... and that top-view mask (bool (720, 1280))
     doubt: bool = False  # kept in the slot's notch against this picture; a second such picture is believed
     in_notch: bool = False  # stacked on the slot and, in the top view, inside the slot's outline: in its notch
+    notch_share: float = 0.0  # stacked on the slot: the share of its top-view mask inside the slot's outline
     mask_base: np.ndarray | None = None  # bool (480, 640), None if never prompted in this view
     mask_top: np.ndarray | None = None  # bool (720, 1280)
 
@@ -635,7 +636,8 @@ class SceneTracker:
                     slot_px = top_seen["slot"] | (red & near)
                     hull = cv2.fillConvexPoly(np.zeros(slot_px.shape, np.uint8), cv2.convexHull(np.argwhere(slot_px)[:, ::-1]), 1)
                     inside = (top_seen[name] & cv2.dilate(hull, np.ones((7, 7), np.uint8)).astype(bool)).sum()
-                    s.in_notch = bool(inside >= IN_NOTCH_FRAC * top_seen[name].sum())
+                    s.notch_share = float(inside / top_seen[name].sum())
+                    s.in_notch = s.notch_share >= IN_NOTCH_FRAC
                 elif mo is not None and mo.any():
                     p = b[0] - b[1] + np.argwhere(mo)[:, ::-1].mean(0)
                     # a cube on or in an object lies within its outline: pull the centre in where it does not
