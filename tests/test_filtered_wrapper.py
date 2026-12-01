@@ -5,7 +5,7 @@ import numpy as np
 
 from cloudgripper_wm import collision_filter as cf
 from cloudgripper_wm.envs.cloudgripper_env import CloudGripperEnv
-from cloudgripper_wm.envs.filtered_wrapper import FilteredCloudGripperWrapper
+from cloudgripper_wm.envs.filtered_wrapper import CELL_PARK, FilteredCloudGripperWrapper
 from cloudgripper_wm.envs.robot_pool import RobotPool
 
 
@@ -22,9 +22,11 @@ def test_blocked_action_is_zeroed():
         env.reset()
         u = env.unwrapped
         assert u._target_pos[4] == np.float32(0.825)  # reset opens the gripper (cell 20's open value): anything held drops
+        assert np.allclose(u._target_pos[:3], (*CELL_PARK["robot20"], 1.0))  # and looks from the park, not over the glass
+        env.step(np.float32([0, -0.45, 0, 0, 0]))  # to the glass centre at the top height: free
         env.step(np.float32([0.2, 0.2, 0, 0, 0]))  # sideways in the air: free
         assert np.allclose(u._target_pos[:2], [0.7, 0.7]) and env.n_blocked == 0
-        env.step(np.float32([-0.2, -0.2, 0, 0, 0]))  # back over the cube (the home pose is the glass centre)
+        env.step(np.float32([-0.2, -0.2, 0, 0, 0]))  # back over the cube, at the glass centre
         env.step(np.float32([0, 0, 0, 0, -0.725]))  # close in the air: free (open, the tips would go down around the cube)
         env.step(np.float32([0, 0, -0.4, 0, 0]))  # down to 16 mm, above the 10 mm cube: free
         env.step(np.float32([0, 0, -0.6, 0, 0]))  # down onto the cube: blocked, pose held

@@ -4,7 +4,8 @@
     # or: CloudGripperWorld(robot_names=["robot20"], collision_filter={})
 
 On reset the arm is raised first (the env's own reset travels to the home pose at the height the arm is at), the
-gripper opens there so that anything it still holds drops onto the glass, then `SceneTracker.start` finds the objects. On every step `collision_filter.check` judges the commanded pose against
+gripper opens there so that anything it still holds drops onto the glass, then the arm moves to the cell's park
+(`CELL_PARK`: it hides nothing there) and `SceneTracker.start` finds the objects. On every step `collision_filter.check` judges the commanded pose against
 the objects as seen after the previous step; a blocked action is replaced by a zero action, as in
 SafeCloudGripperWrapper, so the recorded action is the executed one. Needs a CUDA GPU and the `perception` extra.
 
@@ -26,6 +27,9 @@ from cloudgripper_wm.utils.cloudgripper_image_processor import CloudGripperImage
 
 # Gripper command range per cell (closed, open). Cell 20: Kei, 2026-11-25.
 CELL_GRIPPER_RANGE = {"robot20": (0.1, 0.825)}
+# Where the arm looks from, at the top height, per cell (the cells of CELL_GRIPPER_RANGE): above the glass's far edge in
+# the top view and over the frame from below, it hides nothing on the glass in either view (reset, scene check)
+CELL_PARK = {"robot20": (0.5, 0.95)}
 # Commanded x, y range per cell. Cell 20 (Kei, 2026-11-25): beyond the frame's inner edges (glass 0.043 to 0.842 /
 # 0.052 to 0.845), so that objects at the frame can be pushed back; the filter guards the frame. 0.05 to 0.95 is
 # the arm's range as used so far. On the low sides that is no further than the glass edge: nothing can get behind
@@ -77,6 +81,11 @@ class FilteredCloudGripperWrapper(gym.Wrapper):
             # Open at the home pose, top height: whatever the gripper still holds from before (a run that was
             # stopped, a primitive given up) drops onto the glass, where it can be seen and found. Then look again.
             u._target_pos[4] = u._gripper_range[1]
+            u._send_absolute()
+            time.sleep(u.reset_dwell_time)
+            # then look from the park, at the top height as the travel home: from home the arm hides what lies under
+            # it (play_1, 2026-12-01: the blue cube seated in the slot under home was not found, every move blocked)
+            u._target_pos[:2] = CELL_PARK[self._name]
             u._send_absolute()
             time.sleep(u.reset_dwell_time)
             top, base, state = u._observe()

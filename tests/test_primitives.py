@@ -405,6 +405,7 @@ def test_scene_check(prim):
     """Fit: every object on the glass or stacked on one, none at the frame. The arm looks from PARK."""
     prim.scene.update(cube_blue=_obj(0.4, 0.4, 15, 15), cube_white=_obj(0.5, 0.6, 15, 15), slot=_obj(0.6, 0.4, 15, 16, 25.5),
                       pan=_obj(0.35, 0.6, 20, 7), rope=_obj(0.45, 0.3, 60, 8, 8))
+    assert prim.goto("away from the park", x=0.5, y=0.5)  # reset leaves the arm at the park
     assert prim.scene_check() == [] and np.allclose(prim.u._target_pos[:3], (*PARK, 1.0))
     prim.scene["cube_blue"] = SimpleNamespace(status="stacked", on="slot", in_notch=True, height_mm=15, inferred_xy=None)
     assert prim.scene_check() == []

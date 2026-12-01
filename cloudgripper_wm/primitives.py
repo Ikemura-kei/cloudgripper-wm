@@ -31,6 +31,7 @@ import cv2
 import numpy as np
 
 from cloudgripper_wm import collision_filter as cf
+from cloudgripper_wm.envs.filtered_wrapper import CELL_PARK
 
 CENTRE = (0.44, 0.45)      # middle of cell 20's glass, robot x, y
 CENTRE_RADIUS = 0.15       # reset: objects farther than this (21 mm) from CENTRE are pushed back to it
@@ -88,8 +89,7 @@ RECLOSE_EASE = 0.05         # grasp: after closing, open this much and close aga
 LIFT_RISE_PX = 40           # grasp: a lifted object rises at least this much in the top view (the slot rose ~100 px)
 DROP_PX = 50                # before lowering: a held object this far from where the carry should have put it was dropped
 FREE_MM = 22.0             # reset: a cube is put down at least this far from every other object's outline
-PARK = (0.5, 0.95)         # scene check: the arm looks from here at the top height, above the glass's far edge in the
-                           # top view and over the frame from below: it hides nothing on the glass in either view
+PARK = CELL_PARK["robot20"]  # scene check: the arm looks from here at the top height, as the reset's first look
 EDGE_MM = 10.0             # scene check: closest a rigid object may lie to the frame (the rope: some part of it farther).
                            # ponytail: first guess (a tip is 5 mm, plus the filter's margins); tune in supervised runs
 PLAY_WEIGHTS = dict(pick_place=2, cube_into_slot=2, cube_out_of_slot=2, push=1, rope_drag=1, slide=2)  # play: kinds (Kei, 2026-11-27)
