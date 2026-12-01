@@ -489,6 +489,11 @@ class SceneTracker:
                 continue
             ch = np.median(top_hsv[cm], 0).astype(int)
             dh = np.abs(top_hsv[..., 0].astype(int) - ch[0])
+            if cont == "slot":  # its mask is the walls: what it holds lies between them, inside its outline (2026-12-01:
+                # a cube tilted in the notch on the far side showed too little of its colour for a prompt, and the
+                # walls' mask held none of it). ponytail: seen along the notch, the frame behind it could pass for
+                # the blue cube in shade; only looked for while that cube is missing
+                cm = cv2.fillConvexPoly(np.zeros(cm.shape, np.uint8), cv2.convexHull(np.argwhere(cm)[:, ::-1]), 1).astype(bool)
             other = cm & ((np.minimum(dh, 180 - dh) > 15) | (np.abs(top_hsv[..., 1].astype(int) - ch[1]) > 80))
             other = cv2.morphologyEx(other.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
             k, lab, stats, _ = cv2.connectedComponentsWithStats(other)
