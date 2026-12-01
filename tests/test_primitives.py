@@ -593,6 +593,12 @@ def test_rope_onto_and_off_the_slot(prim):
     assert prim.rope_onto_slot(0) and prim.env.held == []
     over = [q for l, q in poses if l == "rope onto slot: over the slot"][-1]
     assert over[2] == 1.0 and np.allclose(over[:2], list(prim._cmd(slot.xy, over[3]).values()), atol=1e-4)
+    # turned so that the rope (across the tips) runs along the notch, the slot's width (prim_34: along its length it
+    # rested on both walls); let go just above the slot's 16 mm
+    from cloudgripper_wm.primitives import _rect_angle
+    assert np.isclose(over[3] * np.pi, _rect_angle(slot.footprint_xy)[0] % np.pi)
+    down = [q for l, q in poses if l == "rope onto slot: down"][-1]
+    assert 16 + cf.CLEAR_MM < cf.tip_mm(down[2]) < 21
     # too far from the slot: not tried
     prim.scene["rope"] = _rope((0.1, 0.1), 0.0, length_mm=40)
     n = len(prim.log)

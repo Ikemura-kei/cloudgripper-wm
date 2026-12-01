@@ -1105,9 +1105,11 @@ class Primitives:
         return None if isinstance(spot, list) or np.linalg.norm(spot[0] - np.asarray(slot.xy, float)) > ROPE_REACH_MM * cf.MM else spot
 
     def rope_onto_slot(self, end: int = 0) -> bool:
-        """Grasp the rope where it is nearest the slot (within ROPE_REACH_MM of its centre), raise it, carry it over
-        the slot at the top height and let go: that part falls across the slot (Kei, 2026-12-01). `rope_off_slot`
-        takes it off.
+        """Grasp the rope where it is nearest the slot (within ROPE_REACH_MM of its centre), raise it, turn it to lie
+        along the notch (the slot's width), carry it over the slot, lower it to just above the slot's top (as the
+        filter has it: a cube in the notch raises it) and let go: it falls into the notch, or onto what is in it (Kei,
+        2026-12-01; prim_34: carried without the turn, it lay along the slot's length and rested on both walls).
+        `rope_off_slot` takes it off.
 
         ponytail: the rest of the rope trails over the glass during the carry; the filter does not see it pull."""
         slot, spot = self._on_glass("slot"), self._slot_rope_spot(end)
@@ -1115,8 +1117,12 @@ class Primitives:
             print("rope onto slot: no grasp spot on the rope near the slot, not tried", flush=True)
             return False
         p, rot, k = spot
+        r1 = (_rect_angle(slot.footprint_xy)[0] % np.pi) / np.pi  # gripper across the notch: the rope held across the tips runs along it
+        top = cf._obstacles(self.env.states)[1].get("slot", slot.height_mm)
+        z = min(1.0, z_for_tip(top + cf.CLEAR_MM + cf.HELD_BELOW_MM + 1.0))
         return self._rope_grasp("rope onto slot", p, rot, k) \
-            and self._run("rope onto slot", [("raise", dict(z=1.0)), ("over the slot", self._cmd(slot.xy, rot))]) \
+            and self._run("rope onto slot", [("raise", dict(z=1.0)), ("turn", dict(rot=r1)), ("over the slot", self._cmd(slot.xy, r1)),
+                                             ("down", dict(z=z))]) \
             and self._let_go("rope onto slot") and self.goto("rope onto slot: up", z=1.0)
 
     def rope_off_slot(self, end: int = 0) -> bool:
