@@ -62,11 +62,16 @@ RESET_PUSH_MM = 30.0  # reset: the longer of the two push lengths tried (prim_31
 UNBLOCK_MARGIN_MM = 1.0  # making room: a moved object counts as out of the tips' way this far beyond the filter's margin
                          # (tracked outlines are about 1 mm large); the filter has the last word when the move is tried
 UNBLOCK_TRIES = 10  # making room: candidate moves asked of the filter, best predicted first
-ROPE_STEP_MM = 8.0  # rope drag: grasp points tried every this far along the rope, from the end inwards
+ROPE_STEP_MM = 8.0  # rope grasp: points tried every this far along the whole rope (`_rope_path`)
 ROPE_OPEN = 0.45  # rope grasp: the gripper opens this far only (17.9 mm between tip centres, ~13 mm between the tips for an
                   # 8 mm rope): fully open (22.5 mm gap) the far tip came down on the pan or slot beside the rope (play_1
                   # episode 9). ponytail: spacing interpolated from GRIP_TO_SEP_MM; measure it if grasps miss
 ROPE_END_MM = 20.0  # ... starting this far in from either end (Kei, 2026-11-27: thinner at the tip; was 12)
+ROPE_HIDDEN_END_MM = 6.0  # ... or this far from an end that touches another object: the rope goes on out of sight there
+                          # (onto the slot, under the pan; prim_34: 42 mm of rope seen, the only fits 8 to 12 mm from that end)
+ROPE_GRASP_WAYS = ((0, ROPE_OPEN), (15, ROPE_OPEN), (-15, ROPE_OPEN), (30, 0.6), (-30, 0.6))  # rope grasp: (turn off square across the
+                  # rope, deg; opening), in this order: turned, the tips stand closer to the rope and need more room
+                  # (2026-12-01, the turns that fitted prim_33/34's scenes)
 PLAY_TWIST = (0.15, 0.4)  # play rope twist: the gripper turned this much (27 to 72 deg) while it clamps the rope
 SLOT_TOP_MM, SLOT_FLOOR_MM = 16.0, 5.0  # Slot.stl (stored upside down): walls' top, notch floor; the notch is 13.5 mm
                            # wide and 11 mm deep, so a seated cube's top (15 mm) is below the walls
@@ -138,6 +143,54 @@ def _blockers(reason: str, name: str) -> set | None:
     else:
         return None
     return None if b & {"the frame", name} else b
+
+
+def _rope_path(footprint_xy, end: int = 0, others=()) -> list:
+    """[(mm along the rope from end `end`, point (robot x, y), rope direction there (rad))], every ROPE_STEP_MM from
+    ROPE_END_MM in from that end to ROPE_END_MM from the other (ROPE_HIDDEN_END_MM for an end within 3 mm of one of
+    the outlines `others`: not the rope's tip, the rope goes on out of sight there). Measured along the rope, through
+    its outline filled at 0.5 mm (bends and U shapes included): the ends are the two points farthest apart that way;
+    each point is the most central one at that distance, its direction the main axis of the central cells within 6 mm
+    along the rope."""
+    from collections import deque
+    fp = np.asarray(footprint_xy, float) / cf.MM * 2  # half millimetres
+    lo = fp.min(0) - 4
+    m = np.zeros(tuple(np.ceil(fp.max(0) - lo + 4).astype(int)[::-1]), np.uint8)
+    cv2.fillPoly(m, [np.round(fp - lo).astype(np.int32)], 1)
+    dt = cv2.distanceTransform(m, cv2.DIST_L2, 5)
+    cells = np.argwhere(m)  # (row, col)
+    index = {tuple(c): i for i, c in enumerate(cells)}
+
+    def walk(start):  # distances (half mm) through the filled outline, 8 neighbours
+        d = np.full(len(cells), np.inf)
+        d[start], q = 0.0, deque([start])
+        while q:
+            i = q.popleft()
+            r, c = cells[i]
+            for dr, dc, w in ((0, 1, 1), (1, 0, 1), (0, -1, 1), (-1, 0, 1), (1, 1, 1.414), (1, -1, 1.414), (-1, 1, 1.414), (-1, -1, 1.414)):
+                j = index.get((r + dr, c + dc))
+                if j is not None and d[i] + w < d[j]:
+                    d[j] = d[i] + w
+                    q.append(j)
+        return d
+    a = int(np.argmax(walk(int(np.argmax(dt[cells[:, 0], cells[:, 1]])))))  # one end: farthest from the most central cell
+    da = walk(a)
+    b = int(np.argmax(np.where(np.isfinite(da), da, -1)))  # the other: farthest from that one
+    d = (da if end == 0 else walk(b)) / 2  # mm from end `end`
+    length = float(da[b]) / 2
+    xy = lambda i: (cells[i][::-1] + lo) / 2 * cf.MM
+    margin = [ROPE_END_MM if _clear_of(xy(e), others, 3.0) else ROPE_HIDDEN_END_MM for e in ((a, b) if end == 0 else (b, a))]
+    core = dt[cells[:, 0], cells[:, 1]] >= 0.6 * dt.max()
+    out = []
+    for k in np.arange(margin[0], length - margin[1] + 1, ROPE_STEP_MM):
+        near = core & (np.abs(d - k) <= 1.0)
+        if not near.any():
+            continue
+        i = np.flatnonzero(near)[np.argmax(dt[cells[near, 0], cells[near, 1]])]
+        win = cells[core & (np.abs(d - k) <= 6.0)][:, ::-1].astype(float)  # (x, y) half millimetres
+        v = np.linalg.svd(win - win.mean(0), full_matrices=False)[2][0] if len(win) > 2 else np.array([1.0, 0.0])
+        out.append((float(k), xy(i), float(np.arctan2(v[1], v[0]))))
+    return out
 
 
 def z_for_tip(mm: float) -> float:
@@ -612,13 +665,15 @@ class Primitives:
             cand["cube_onto_pan"] += [(n,) for n in PLAY_CARRY if on(n)]
         cand["cube_off_pan"] += [(n,) for n in on_pan if not isinstance(self._off_pan_plan(n), str)]
         end = int(rng.integers(2))
-        if on("rope") and on("slot"):  # the rope over the slot, or off it when they touch (Kei, 2026-12-01)
-            if self.rope_touches_slot():
-                if not isinstance(self._rope_spot(end, near=st["slot"].xy), list):
-                    cand["rope_off_slot"].append((end,))
-            elif self._slot_rope_spot(end) is not None:
-                cand["rope_onto_slot"].append((end,))
         spot = self._rope_spot(end) if on("rope") else []
+        if on("rope") and on("slot") and not isinstance(spot, list):  # the rope over the slot and off it (Kei, 2026-12-01).
+            # Seen from below, a rope over the slot is hidden there (prim_34: its visible part ended 27 mm away), so
+            # "off" is offered whenever the rope is within ROPE_REACH_MM of the slot, "onto" while they do not touch
+            gap = _gap_mm(st["rope"].footprint_xy, st["slot"].footprint_xy)
+            if gap <= ROPE_REACH_MM:
+                cand["rope_off_slot"].append((end,))
+            if gap > cf.CONTACT_MM + 1 and self._slot_rope_spot(end) is not None:
+                cand["rope_onto_slot"].append((end,))
         if on("rope") and (not isinstance(spot, list) or self._rope_room(spot, end)):  # a spot fits, or a push makes one
             mode = int(rng.integers(3))  # drag, twist or both, both in one move or one after the other (Kei, 2026-11-27)
             drag = unit(rng.uniform(0, 2 * np.pi)) * rng.uniform(*PLAY_DRAG_MM) * cf.MM if mode != 1 else np.zeros(2)
@@ -972,45 +1027,29 @@ class Primitives:
             print(f"{cube} off pan: still {st.status}{' on ' + st.on if st.on else ''} afterwards", flush=True)
         return st.status == "on_glass"
 
-    def _rope_ends(self, inset_mm: float = 12.0):
-        """[(point on the rope inset_mm in from the end, rope direction there (rad))] for the rope's two ends, from its
-        outline in robot x, y (resampled every 1 mm: approxPolyDP leaves long straight runs without points).
-
-        ponytail: ends = the two outline points farthest apart, distances straight-line: wrong for a rope bent into
-        a U or a loop."""
-        fp0 = np.asarray(self.env.states["rope"].footprint_xy, float)
-        loop = np.vstack([fp0, fp0[:1]])
-        arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))]
-        t = np.arange(0, arc[-1], cf.MM)
-        fp = np.c_[np.interp(t, arc, loop[:, 0]), np.interp(t, arc, loop[:, 1])]
-        dist = np.linalg.norm(fp[:, None] - fp[None], axis=2)
-        out = []
-        for e in np.unravel_index(dist.argmax(), dist.shape):
-            band = lambda lo, hi: fp[(dist[e] > lo * cf.MM) & (dist[e] < hi * cf.MM)]  # outline on both sides
-            near, back, fwd = band(inset_mm - 4, inset_mm + 4), band(max(inset_mm - 12, 0), inset_mm), band(inset_mm, inset_mm + 12)
-            p = near.mean(0) if len(near) else fp[e]
-            v = back.mean(0) - fwd.mean(0) if len(back) and len(fwd) else fp[e] - p  # towards the end
-            out.append((p, float(np.arctan2(v[1], v[0])) if np.linalg.norm(v) > 1e-6 else 0.0))
-        return out
-
     def _rope_spot(self, end: int, states=None, near=None):
-        """(tips' midpoint, rot, mm from end `end`) of the first spot along the rope, from ROPE_END_MM in and then every
-        ROPE_STEP_MM (nearest `near` first, when given), where the filter lets the open tips go down in `states`
-        (default: the scene now); or, when none does, the list of its reasons."""
+        """(tips' midpoint, rot, mm from end `end`, opening) of the first spot where the filter lets the open tips go
+        down around the rope in `states` (default: the scene now), or, when none does, the list of its reasons. Spots:
+        every ROPE_STEP_MM along the whole rope (`_rope_path`) from end `end` (nearest `near` first, when given); at
+        each, the ways of ROPE_GRASP_WAYS (Kei, 2026-12-01: any free point will do)."""
         states = self.env.states if states is None else states
-        fp = np.asarray(states["rope"].footprint_xy)
-        length_mm = np.linalg.norm(fp[:, None] - fp[None], axis=2).max() / cf.MM
-        reasons = []
-        spots = [(k, *self._rope_ends(k)[end]) for k in np.arange(ROPE_END_MM, length_mm - ROPE_END_MM + 1, ROPE_STEP_MM)]
+        others = [o.footprint_xy for n, o in states.items() if n != "rope" and getattr(o, "footprint_xy", None) is not None]
+        spots = _rope_path(states["rope"].footprint_xy, end, others)
         if near is not None:
             spots.sort(key=lambda sp: float(np.linalg.norm(sp[1] - np.asarray(near, float))))
+        (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
+        reasons = []
         for k, p, along in spots:
-            rot = ((along + np.pi / 2) % np.pi) / np.pi
-            over = [*self._cmd(p, rot).values(), 1.0, rot, ROPE_OPEN]
-            verdict = cf.check(over, [*over[:2], 0.0, rot, ROPE_OPEN], states)
-            if verdict.allowed:
-                return p, rot, k
-            reasons.append(verdict.reason)
+            for turn, grip in ROPE_GRASP_WAYS:
+                rot = ((along + np.pi / 2 + np.deg2rad(turn)) % np.pi) / np.pi
+                over = [*self._cmd(p, rot).values(), 1.0, rot, grip]
+                if not (ax <= over[0] <= bx and ay <= over[1] <= by):
+                    reasons.append("outside the arm's range")
+                    continue
+                verdict = cf.check(over, [*over[:2], 0.0, rot, grip], states)
+                if verdict.allowed:
+                    return p, rot, k, grip
+                reasons.append(verdict.reason)
         return reasons
 
     def _rope_room(self, reasons: list[str], end: int):
@@ -1042,8 +1081,7 @@ class Primitives:
         """Grasp the rope near end 0 or 1 (tips across the rope), drag it by delta_xy at the glass and/or turn the
         gripper by `twist` (rotation command, 1 = 180 deg; the other way if that leaves the range), both in one move or,
         `together=False`, the drag first (Kei, 2026-11-27), let go. `away_from` (x, y): clearing room there, the spot
-        nearest it is taken and the rope dragged |delta_xy| straight away from it (Kei: clear the space near the pan). The grasp point is the first one, from ROPE_END_MM in and then every ROPE_STEP_MM along the whole rope,
-        where the filter lets the open tips go down (a rope lying along the frame is taken where it leaves it); none:
+        nearest it is taken and the rope dragged |delta_xy| straight away from it (Kei: clear the space near the pan). The grasp point is the first that `_rope_spot` finds (anywhere along the rope); none:
         nothing is done."""
         if self._on_glass("rope") is None:
             return False
@@ -1057,7 +1095,7 @@ class Primitives:
             why = "; ".join(f"{r} ({spot.count(r)}x)" for r in dict.fromkeys(spot))
             print(f"rope drag: no room for the tips anywhere along the rope ({len(spot)} spots: {why}), not tried", flush=True)
             return False
-        p, rot, k = spot
+        p, rot, k, grip = spot
         if away_from is not None:  # straight away from it, else up to 90 deg off: the first drag the filter allows
             t0, r = np.arctan2(*(p - np.asarray(away_from, float))[::-1]), np.linalg.norm(delta_xy)
             down = [*self._cmd(p, rot).values(), 0.0, rot, self.closed]
@@ -1066,7 +1104,7 @@ class Primitives:
             if delta_xy is None:
                 print(f"rope drag: no drag away from {np.round(away_from, 3)} fits at {k:.0f} mm from the end, not tried", flush=True)
                 return False
-        ok = self._run("rope drag", [("up", dict(z=1.0)), ("open", dict(grip=ROPE_OPEN)), ("turn", dict(rot=rot)),
+        ok = self._run("rope drag", [("up", dict(z=1.0)), ("open", dict(grip=grip)), ("turn", dict(rot=rot)),
                                      (f"over the rope {k:.0f} mm from the end", self._cmd(p, rot)), ("down", dict(z=0.0)), ("close", dict(grip=self.closed))])
         if ok and "rope" not in self.env.held:
             # the filter's clamp test missed it: under the fingers the rope's mask breaks up and only its largest
@@ -1082,19 +1120,13 @@ class Primitives:
         return ok and self._run("rope drag", moves) \
             and self._let_go("rope drag") and self.goto("rope drag: up", z=1.0)
 
-    def _rope_grasp(self, label: str, p, rot: float, k: float) -> bool:
-        """Open to ROPE_OPEN, come down across the rope at `p` and close on it (held from then on)."""
-        ok = self._run(label, [("up", dict(z=1.0)), ("open", dict(grip=ROPE_OPEN)), ("turn", dict(rot=rot)),
+    def _rope_grasp(self, label: str, p, rot: float, k: float, grip: float = ROPE_OPEN) -> bool:
+        """Open to `grip`, come down across the rope at `p` and close on it (held from then on)."""
+        ok = self._run(label, [("up", dict(z=1.0)), ("open", dict(grip=grip)), ("turn", dict(rot=rot)),
                                (f"over the rope {k:.0f} mm from the end", self._cmd(p, rot)), ("down", dict(z=0.0)), ("close", dict(grip=self.closed))])
         if ok and "rope" not in self.env.held:  # as in rope_drag: closed across the rope at the glass, it is held
             self.env.held = [*self.env.held, "rope"]
         return ok
-
-    def rope_touches_slot(self) -> bool:
-        """Do the rope and the slot touch, seen from below? A rope lying over the slot is hidden by it there, so its
-        outline ends at the slot's."""
-        r, sl = self._on_glass("rope", say=False), self._on_glass("slot", say=False)
-        return r is not None and sl is not None and _gap_mm(r.footprint_xy, sl.footprint_xy) < cf.CONTACT_MM + 1
 
     def _slot_rope_spot(self, end: int):
         """The rope's grasp spot nearest the slot (`_rope_spot`), when within ROPE_REACH_MM of the slot's centre."""
@@ -1116,11 +1148,11 @@ class Primitives:
         if spot is None:
             print("rope onto slot: no grasp spot on the rope near the slot, not tried", flush=True)
             return False
-        p, rot, k = spot
+        p, rot, k, grip = spot
         r1 = (_rect_angle(slot.footprint_xy)[0] % np.pi) / np.pi  # gripper across the notch: the rope held across the tips runs along it
         top = cf._obstacles(self.env.states)[1].get("slot", slot.height_mm)
         z = min(1.0, z_for_tip(top + cf.CLEAR_MM + cf.HELD_BELOW_MM + 1.0))
-        return self._rope_grasp("rope onto slot", p, rot, k) \
+        return self._rope_grasp("rope onto slot", p, rot, k, grip) \
             and self._run("rope onto slot", [("raise", dict(z=1.0)), ("turn", dict(rot=r1)), ("over the slot", self._cmd(slot.xy, r1)),
                                              ("down", dict(z=z))]) \
             and self._let_go("rope onto slot") and self.goto("rope onto slot: up", z=1.0)
@@ -1136,7 +1168,7 @@ class Primitives:
         if isinstance(spot, list):
             print("rope off slot: no grasp spot on the rope, not tried", flush=True)
             return False
-        p, rot, k = spot
+        p, rot, k, grip = spot
         t0 = np.arctan2(*(p - np.asarray(slot.xy, float))[::-1])
         for a in (0, 1, -1, 2, -2):
             q = p + ROPE_OFF_MM * cf.MM * np.array([np.cos(t0 + a * np.pi / 4), np.sin(t0 + a * np.pi / 4)])
@@ -1146,7 +1178,7 @@ class Primitives:
         else:
             print("rope off slot: nowhere away from the slot to put it down, not tried", flush=True)
             return False
-        return self._rope_grasp("rope off slot", p, rot, k) \
+        return self._rope_grasp("rope off slot", p, rot, k, grip) \
             and self._run("rope off slot", [("raise", dict(z=1.0)), ("away from the slot", self._cmd(q, rot)), ("put down", dict(z=0.0))]) \
             and self._let_go("rope off slot") and self.goto("rope off slot: up", z=1.0)
 

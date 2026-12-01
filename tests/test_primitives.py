@@ -14,7 +14,7 @@ from cloudgripper_wm.envs.filtered_wrapper import FilteredCloudGripperWrapper
 from cloudgripper_wm.envs.robot_pool import RobotPool
 from cloudgripper_wm.primitives import (CUBE_MM, NOTCH_PUSH_TRIES, OVER_ROPE_TIP_MM, PAN_DROP_MM, PAN_PUSH_TIP_MM, PARK, PLAY_CARRY, PLAY_WEIGHTS,
                                        PUSH_CLEAR_MM, PUSH_TIP_MM,
-                                       WIDE_OPEN, Primitives, _gap_mm, _pan_handle, z_for_tip)
+                                       WIDE_OPEN, Primitives, _gap_mm, _pan_handle, _rope_path, z_for_tip)
 
 
 def _obj(x, y, w_mm, h_mm, l_mm=None):
@@ -258,10 +258,8 @@ def test_rope_drag_near_the_frame(prim):
     # the end 4 mm from the low-y frame, the rope going off at 45 deg: near the end a tip would come down on the
     # frame (robot20, 2026-11-26), farther in the tips fit
     prim.scene.update(rope=_rope((0.3, y0 + 8 * cf.MM), np.pi / 4))
-    end = int(np.argmin([q[1] for q, _ in prim._rope_ends()]))
+    end = int(np.argmin([_rope_path(prim.scene["rope"].footprint_xy, e)[0][1][1] for e in (0, 1)]))
     assert prim.rope_drag(end, (0.0, 0.05)) and prim.env.held == []
-    over = [l for l, _ in prim.log if "over the rope" in l][0]
-    assert "12 mm" not in over, over
     # along the frame all the way: no spot fits, nothing moves
     prim.scene.update(rope=_rope((0.3, y0 + 9 * cf.MM), 0.0)); n = len(prim.log)
     assert not prim.rope_drag(0, (0.0, 0.05)) and len(prim.log) == n
@@ -588,7 +586,6 @@ def test_rope_onto_and_off_the_slot(prim):
     again: raised and carried ROPE_OFF_MM away from the slot, put down."""
     slot = _obj(0.55, 0.55, 15, 16, 25.5)  # the glass is 112 mm across
     prim.scene.update(slot=slot, rope=_rope((0.12, 0.36), 0.0, length_mm=60))
-    assert not prim.rope_touches_slot()
     poses = _poses(prim)
     assert prim.rope_onto_slot(0) and prim.env.held == []
     over = [q for l, q in poses if l == "rope onto slot: over the slot"][-1]
@@ -605,7 +602,6 @@ def test_rope_onto_and_off_the_slot(prim):
     assert not prim.rope_onto_slot(0) and len(prim.log) == n
     # lying across the slot: seen from below it ends at the slot's outline
     prim.scene["rope"] = _rope((0.12, 0.55), 0.0, length_mm=(0.55 - 0.12) / cf.MM - 7.5 - 3)  # its end 1 mm into the slot's outline
-    assert prim.rope_touches_slot()
     poses.clear()
     assert prim.rope_off_slot(0) and prim.env.held == []
     labels = [l for l, _ in poses]
@@ -618,13 +614,13 @@ def test_rope_onto_and_off_the_slot(prim):
 
 def test_play_draws_the_new_primitives(prim):
     """cube_onto_pan while nothing is on the pan, cube_off_pan once a cube is; rope_onto_slot while the rope lies near
-    it, rope_off_slot once they touch."""
+    the slot without touching it, rope_off_slot whenever it is near (from below a rope over the slot is hidden there)."""
     rng = np.random.default_rng(1)
     prim.scene.update(cube_blue=_obj(0.3, 0.42, 10, 10), slot=_obj(0.6, 0.35, 15, 16, 25.5), pan=_pan(0.45, 0.62),
                       rope=_rope((0.15, 0.2), 0.0, length_mm=70))
     assert prim.goto("test: a step", x=0.4)  # the fixture wants at least one step sent
     kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
-    assert kinds["cube_onto_pan"] and kinds["rope_onto_slot"] and not kinds["cube_off_pan"] and not kinds["rope_off_slot"], kinds
+    assert kinds["cube_onto_pan"] and kinds["rope_onto_slot"] and kinds["rope_off_slot"] and not kinds["cube_off_pan"], kinds
     disc = _pan_handle(prim.scene["pan"].footprint_xy)[0]
     prim.scene["cube_blue"] = SimpleNamespace(status="stacked", on="pan", height_mm=10, footprint_xy=None, inferred_xy=tuple(disc), in_notch=False)
     prim.scene["rope"] = _rope((0.15, 0.35), 0.0, length_mm=(0.6 - 0.15) / cf.MM - 7.5 - 3)
@@ -641,3 +637,19 @@ def test_cube_off_the_pan_in_a_cluster(prim):
     plan = prim._off_pan_plan("cube_white")
     assert not isinstance(plan, str), plan
     assert prim.cube_off_pan("cube_white") is False and ("cube_white off pan: push", False) in prim.log  # done (the mock scene stays)
+
+
+def test_rope_grasped_where_it_goes_out_of_sight(prim):
+    """prim_34 (robot, 2026-12-01): the rope lay over the slot; from below only 42 mm of it showed, from the frame
+    corner to the pan. With 20 mm kept from both ends no spot fitted; the end at the pan is where the rope goes on
+    out of sight (ROPE_HIDDEN_END_MM), and a spot fits there. Spots run along the whole rope (Kei: any free point)."""
+    rr = _follow(prim)
+    prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim34_rope_over_slot.npz"))
+    assert prim.goto("test: a step", x=0.4)  # the fixture wants at least one step sent
+    spot = prim._rope_spot(0)
+    assert not isinstance(spot, list), sorted(set(spot))
+    # a bent rope (an L, legs 42 mm): spots on both legs, each on the rope
+    fp = np.array([[0.3, 0.3], [0.6, 0.3], [0.6, 0.6], [0.6 - 8 * cf.MM, 0.6], [0.6 - 8 * cf.MM, 0.3 + 8 * cf.MM], [0.3, 0.3 + 8 * cf.MM]])
+    path = _rope_path(fp)
+    assert len(path) >= 4 and all(cv2.pointPolygonTest(np.float32(fp / cf.MM), tuple(float(v) for v in q / cf.MM), True) > 2.5 for _, q, _ in path)
+    assert {round(abs(np.cos(a))) for _, _, a in path} == {0, 1}  # along x on one leg, along y on the other
