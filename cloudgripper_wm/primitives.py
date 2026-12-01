@@ -92,7 +92,14 @@ FREE_MM = 22.0             # reset: a cube is put down at least this far from ev
 PARK = CELL_PARK["robot20"]  # scene check: the arm looks from here at the top height, as the reset's first look
 EDGE_MM = 10.0             # scene check: closest a rigid object may lie to the frame (the rope: some part of it farther).
                            # ponytail: first guess (a tip is 5 mm, plus the filter's margins); tune in supervised runs
-PLAY_WEIGHTS = dict(pick_place=2, cube_into_slot=2, cube_out_of_slot=2, push=1, rope_drag=1, slide=2)  # play: kinds (Kei, 2026-11-27)
+PLAY_WEIGHTS = dict(pick_place=2, cube_into_slot=2, cube_out_of_slot=2, push=1, rope_drag=1, slide=2,  # play: kinds (Kei, 2026-11-27)
+                    cube_onto_pan=2, cube_off_pan=2, rope_onto_slot=1, rope_off_slot=1)  # and their undoing (Kei, 2026-12-01)
+CUBE_MM = 10.0  # a cube's side
+PAN_DROP_MM = 3.0  # a cube is let go with the tips this far above the pan's top (as SLOT_DROP_MM)
+PAN_PUSH_TIP_MM = 10.0  # pushing a cube off the pan: tips this far up, 3 mm above the 7 mm pan, below the cube's top (17)
+OFF_PAN_MM = 3.0  # ... until the cube's near face is this far past the pan's outline
+ROPE_REACH_MM = 40.0  # rope onto the slot: only a grasp spot within this of the slot's centre (the glass is 112 mm across)
+ROPE_OFF_MM = 30.0  # rope off the slot: carried this far away from the slot, raised (Kei: raise and drag)
 PLAY_SLIDE = ("pan",)  # play slide (clamped where it lies, moved along the glass): the pan, the one object not carried (Kei,
                        # 2026-11-27: play_1 never used it; by the frame it has no push, and contacts took it 10 -> 7 mm)
 PLAY_CARRY = ("cube_blue", "cube_white")  # play pick_place: cubes only until the slot and pan grasps have run supervised
@@ -599,7 +606,17 @@ class Primitives:
                 if all(inside(np.asarray(st[m].footprint_xy) + d * dist * cf.MM) for m in moved):
                     cand["slide"].append((n, tuple(float(v) for v in d), dist))
                     break
+        # a cube onto the pan (nothing on it yet) and off it again (Kei, 2026-12-01)
+        on_pan = [n for n in cubes if n in st and st[n].status == "stacked" and st[n].on == "pan"]
+        if on("pan") and not on_pan:
+            cand["cube_onto_pan"] += [(n,) for n in PLAY_CARRY if on(n)]
+        cand["cube_off_pan"] += [(n,) for n in on_pan if not isinstance(self._off_pan_plan(n), str)]
         end = int(rng.integers(2))
+        if on("rope") and on("slot"):  # the rope over the slot, or off it when they touch (Kei, 2026-12-01)
+            if self.rope_touches_slot():
+                cand["rope_off_slot"].append((end,))
+            elif self._slot_rope_spot(end) is not None:
+                cand["rope_onto_slot"].append((end,))
         spot = self._rope_spot(end) if on("rope") else []
         if on("rope") and (not isinstance(spot, list) or self._rope_room(spot, end)):  # a spot fits, or a push makes one
             mode = int(rng.integers(3))  # drag, twist or both, both in one move or one after the other (Kei, 2026-11-27)
@@ -610,7 +627,7 @@ class Primitives:
         pool = [(k, a) for k in PLAY_WEIGHTS for a in cand[k]]
         if not pool:
             return None
-        obj = lambda k, a: "rope" if k == "rope_drag" else a[0]
+        obj = lambda k, a: "rope" if k.startswith("rope") else a[0]
         objs = sorted({obj(k, a) for k, a in pool})
         o = objs[rng.integers(len(objs))]
         mine = [(k, a) for k, a in pool if obj(k, a) == o]
@@ -877,6 +894,76 @@ class Primitives:
                 return self.cube_out_of_slot(cube, way, tries - 1, move_slot)
         return st.status == "on_glass"
 
+    def cube_onto_pan(self, cube: str) -> bool:
+        """Grasp the cube and let it go PAN_DROP_MM above the middle of the pan's round part (Kei, 2026-12-01); it
+        is then "stacked on pan" and `cube_off_pan` takes it off. A blocked move puts it back where it was taken."""
+        pan = self._on_glass("pan")
+        if pan is None or not self.grasp(cube):
+            return False
+        return self.place(_pan_handle(pan.footprint_xy)[0], tip_mm=pan.height_mm + PAN_DROP_MM)
+
+    def _off_pan_plan(self, cube: str, direction=None):
+        """(rot, tips start, tips end, cube's landing point) of a push of `cube` off the pan, or why not. `direction`
+        None: the first of eight, starting towards CENTRE, that the filter allows and that lands on free glass."""
+        pan, cs = self._on_glass("pan", say=False), self.env.states.get(cube)
+        if pan is None or cs is None or not (cs.status == "stacked" and cs.on == "pan"):
+            return "it is not seen on the pan"
+        fp = np.asarray(pan.footprint_xy, float)
+        c = np.asarray(cs.inferred_xy if getattr(cs, "inferred_xy", None) is not None else _pan_handle(fp)[0], float)
+        half_tip, half_cube = cf.FINGER_MM[1] / 2, CUBE_MM / 2
+        others = [np.asarray(o.footprint_xy) for n, o in self.env.states.items() if n not in ("pan", cube) and getattr(o, "footprint_xy", None) is not None]
+        x0, y0, x1, y1 = cf.GLASS
+        m = (EDGE_MM + half_cube) * cf.MM
+        t0 = np.arctan2(CENTRE[1] - c[1], CENTRE[0] - c[0])
+        dirs = [np.asarray(direction, float) / np.linalg.norm(direction)] if direction is not None else \
+            [np.array([np.cos(t0 + k * np.pi / 4), np.sin(t0 + k * np.pi / 4)]) for k in (0, 1, -1, 2, -2, 3, -3, 4)]
+        z, reason = z_for_tip(PAN_PUSH_TIP_MM), "no direction"
+        for d in dirs:
+            back, front = float(((c - fp) @ d).max()), float(((fp - c) @ d).max())  # the pan behind and ahead of the cube
+            rot = ((np.arctan2(d[1], d[0]) + np.pi / 2) % np.pi) / np.pi
+            # down beside the pan, outside the filter's margin round a pan with a cube on it; the cube ends past the pan
+            start = c - d * (back + (cf.STACK_GROW_MM + half_tip + cf.LOWER_MM + 1) * cf.MM)
+            land = c + d * (front + (OFF_PAN_MM + half_cube) * cf.MM)
+            end = land - d * (half_cube + half_tip) * cf.MM
+            if not (x0 + m <= land[0] <= x1 - m and y0 + m <= land[1] <= y1 - m and _clear_of(land, others, half_cube + 5)):
+                reason = "it would land at the frame or on another object"
+                continue
+            over = [*self._cmd(start, rot).values(), 1.0, rot, self.closed]
+            down, last = [*over[:2], z, rot, self.closed], [*self._cmd(end, rot).values(), z, rot, self.closed]
+            (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
+            if not all(ax <= q[0] <= bx and ay <= q[1] <= by for q in (over, last)):
+                reason = "outside the arm's range"
+                continue
+            v = cf.check(over, down, self.env.states)
+            v = cf.check(down, last, self.env.states) if v.allowed else v
+            if v.allowed:
+                return rot, start, end, land
+            reason = v.reason
+        return f"no push fits ({reason})"
+
+    def cube_off_pan(self, cube: str, direction=None) -> bool:
+        """Push a cube stacked on the pan off it onto free glass (Kei, 2026-12-01): the closed tips come down beside
+        the pan and sweep across it PAN_PUSH_TIP_MM up (`_off_pan_plan`), then the arm looks again from PARK. True when
+        the cube is then on the glass.
+
+        ponytail: the filter takes a pan with a cube on it as 17 mm tall and grown by a cube, so it predicts the pan
+        pushed along the whole sweep; a direction whose predicted pan would meet the frame is refused though only the
+        cube moves."""
+        plan = self._off_pan_plan(cube, direction)
+        if isinstance(plan, str):
+            print(f"{cube} off pan: {plan}, not tried", flush=True)
+            return False
+        rot, start, end, _ = plan
+        ok = self._run(f"{cube} off pan", [("up", dict(z=1.0)), ("close", dict(grip=self.closed)), ("turn", dict(rot=rot)),
+                                            ("beside the pan", self._cmd(start, rot)), ("down", dict(z=z_for_tip(PAN_PUSH_TIP_MM))),
+                                            ("push", self._cmd(end, rot)), ("up", dict(z=1.0))])
+        if not (ok and self.goto(f"{cube} off pan: to the park to look", x=PARK[0], y=PARK[1])):
+            return False
+        st = self.env.look_again()[cube]
+        if st.status != "on_glass":
+            print(f"{cube} off pan: still {st.status}{' on ' + st.on if st.on else ''} afterwards", flush=True)
+        return st.status == "on_glass"
+
     def _rope_ends(self, inset_mm: float = 12.0):
         """[(point on the rope inset_mm in from the end, rope direction there (rad))] for the rope's two ends, from its
         outline in robot x, y (resampled every 1 mm: approxPolyDP leaves long straight runs without points).
@@ -986,6 +1073,68 @@ class Primitives:
             moves = [("drag", self._cmd(q, rot)), ("twist", dict(**self._cmd(q, r1), rot=r1))]
         return ok and self._run("rope drag", moves) \
             and self._let_go("rope drag") and self.goto("rope drag: up", z=1.0)
+
+    def _rope_grasp(self, label: str, p, rot: float, k: float) -> bool:
+        """Open to ROPE_OPEN, come down across the rope at `p` and close on it (held from then on)."""
+        ok = self._run(label, [("up", dict(z=1.0)), ("open", dict(grip=ROPE_OPEN)), ("turn", dict(rot=rot)),
+                               (f"over the rope {k:.0f} mm from the end", self._cmd(p, rot)), ("down", dict(z=0.0)), ("close", dict(grip=self.closed))])
+        if ok and "rope" not in self.env.held:  # as in rope_drag: closed across the rope at the glass, it is held
+            self.env.held = [*self.env.held, "rope"]
+        return ok
+
+    def rope_touches_slot(self) -> bool:
+        """Do the rope and the slot touch, seen from below? A rope lying over the slot is hidden by it there, so its
+        outline ends at the slot's."""
+        r, sl = self._on_glass("rope", say=False), self._on_glass("slot", say=False)
+        return r is not None and sl is not None and _gap_mm(r.footprint_xy, sl.footprint_xy) < cf.CONTACT_MM + 1
+
+    def _slot_rope_spot(self, end: int):
+        """The rope's grasp spot nearest the slot (`_rope_spot`), when within ROPE_REACH_MM of the slot's centre."""
+        slot = self._on_glass("slot", say=False)
+        if slot is None or self._on_glass("rope", say=False) is None:
+            return None
+        spot = self._rope_spot(end, near=slot.xy)
+        return None if isinstance(spot, list) or np.linalg.norm(spot[0] - np.asarray(slot.xy, float)) > ROPE_REACH_MM * cf.MM else spot
+
+    def rope_onto_slot(self, end: int = 0) -> bool:
+        """Grasp the rope where it is nearest the slot (within ROPE_REACH_MM of its centre), raise it, carry it over
+        the slot at the top height and let go: that part falls across the slot (Kei, 2026-12-01). `rope_off_slot`
+        takes it off.
+
+        ponytail: the rest of the rope trails over the glass during the carry; the filter does not see it pull."""
+        slot, spot = self._on_glass("slot"), self._slot_rope_spot(end)
+        if spot is None:
+            print("rope onto slot: no grasp spot on the rope near the slot, not tried", flush=True)
+            return False
+        p, rot, k = spot
+        return self._rope_grasp("rope onto slot", p, rot, k) \
+            and self._run("rope onto slot", [("raise", dict(z=1.0)), ("over the slot", self._cmd(slot.xy, rot))]) \
+            and self._let_go("rope onto slot") and self.goto("rope onto slot: up", z=1.0)
+
+    def rope_off_slot(self, end: int = 0) -> bool:
+        """Grasp the rope where it is nearest the slot, raise it, carry it ROPE_OFF_MM away from the slot (straight
+        away, else up to 90 deg off: the first place the filter lets it down), put it down and let go (Kei,
+        2026-12-01: raise and drag)."""
+        slot = self._on_glass("slot")
+        if slot is None or self._on_glass("rope") is None:
+            return False
+        spot = self._rope_spot(end, near=slot.xy)
+        if isinstance(spot, list):
+            print("rope off slot: no grasp spot on the rope, not tried", flush=True)
+            return False
+        p, rot, k = spot
+        t0 = np.arctan2(*(p - np.asarray(slot.xy, float))[::-1])
+        for a in (0, 1, -1, 2, -2):
+            q = p + ROPE_OFF_MM * cf.MM * np.array([np.cos(t0 + a * np.pi / 4), np.sin(t0 + a * np.pi / 4)])
+            top = [*self._cmd(q, rot).values(), 1.0, rot, self.closed]
+            if cf.check(top, [*top[:2], 0.0, rot, self.closed], self.env.states, ["rope"]).allowed:
+                break
+        else:
+            print("rope off slot: nowhere away from the slot to put it down, not tried", flush=True)
+            return False
+        return self._rope_grasp("rope off slot", p, rot, k) \
+            and self._run("rope off slot", [("raise", dict(z=1.0)), ("away from the slot", self._cmd(q, rot)), ("put down", dict(z=0.0))]) \
+            and self._let_go("rope off slot") and self.goto("rope off slot: up", z=1.0)
 
 
 def wait_scale(u) -> float:

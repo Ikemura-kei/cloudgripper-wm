@@ -11,7 +11,8 @@ from cloudgripper_wm.envs.cloudgripper_env import CloudGripperEnv
 from cloudgripper_wm.envs.constants import PLAY_MAX_DELTA
 from cloudgripper_wm.envs.filtered_wrapper import FilteredCloudGripperWrapper
 from cloudgripper_wm.envs.robot_pool import RobotPool
-from cloudgripper_wm.primitives import (NOTCH_PUSH_TRIES, OVER_ROPE_TIP_MM, PARK, PLAY_CARRY, PLAY_WEIGHTS, PUSH_CLEAR_MM, PUSH_TIP_MM,
+from cloudgripper_wm.primitives import (CUBE_MM, NOTCH_PUSH_TRIES, OVER_ROPE_TIP_MM, PAN_DROP_MM, PAN_PUSH_TIP_MM, PARK, PLAY_CARRY, PLAY_WEIGHTS,
+                                       PUSH_CLEAR_MM, PUSH_TIP_MM,
                                        WIDE_OPEN, Primitives, _gap_mm, _pan_handle, z_for_tip)
 
 
@@ -431,7 +432,7 @@ def test_random_primitive(prim):
     picks = [prim.random_primitive(rng) for _ in range(150)]
     kinds = {k: sum(p[0] == k for p in picks) for k in PLAY_WEIGHTS}
     # five objects, each about a fifth; for a cube, pick-and-place or into the slot (2) before a push (1)
-    objs = collections.Counter("rope" if k == "rope_drag" else a[0] for k, a in picks)
+    objs = collections.Counter("rope" if k.startswith("rope") else a[0] for k, a in picks)
     assert set(objs) == {"cube_blue", "cube_white", "slot", "pan", "rope"} and min(objs.values()) > 0.1 * len(picks), objs
     cube = collections.Counter(k for k, a in picks if a[0] in ("cube_blue", "cube_white"))
     assert kinds["cube_out_of_slot"] == 0 and cube["cube_into_slot"] + cube["pick_place"] > 2 * cube["push"] and kinds["pick_place"] > 0
@@ -543,3 +544,80 @@ def test_reset_replay():
         before, after, moves = rr.replay(path, say=False)
         assert before, path.name  # each was unfit
         assert after == [] and moves, (path.name, after, moves)
+
+
+def _poses(prim):
+    """[(label, commanded pose)] of every step from here on."""
+    out, on = [], prim.on_step
+    prim.on_step = lambda label, blocked: (on(label, blocked), out.append((label, prim.u._target_pos.copy())))
+    return out
+
+
+def test_cube_onto_and_off_the_pan(prim):
+    """Kei, 2026-12-01: a cube is let go PAN_DROP_MM above the pan's round part; pushed off again onto free glass by
+    the closed tips sweeping across the pan between its top (7 mm) and the cube's (17 mm)."""
+    pan = _pan(0.45, 0.5)
+    disc = _pan_handle(pan.footprint_xy)[0]
+    prim.scene.update(pan=pan, cube_blue=_obj(0.3, 0.35, 10, 10))
+    poses = _poses(prim)
+    assert prim.cube_onto_pan("cube_blue") and prim.env.held == []
+    down = [q for l, q in poses if l == "place: down"][-1]
+    assert np.isclose(cf.tip_mm(down[2]), 7 + PAN_DROP_MM) and np.allclose(down[:2], list(prim._cmd(disc, down[3]).values()), atol=1e-4)
+    # on the pan now (the tracker: stacked, placed from the top view); pushed off, then seen on the glass
+    prim.scene["cube_blue"] = SimpleNamespace(status="stacked", on="pan", height_mm=10, footprint_xy=None, inferred_xy=tuple(disc), in_notch=False)
+    rot, start, end, land = prim._off_pan_plan("cube_blue")
+    on = prim.on_step
+    prim.on_step = lambda label, b: (on(label, b), label == "cube_blue off pan: up" and prim.scene.update(cube_blue=_obj(*land, 10, 10)))
+    poses.clear()
+    assert prim.cube_off_pan("cube_blue")
+    push = [q for l, q in poses if l == "cube_blue off pan: push"]
+    assert push and np.isclose(cf.tip_mm(push[-1][2]), PAN_PUSH_TIP_MM) and not any(b for l, b in prim.log if "off pan" in l)
+    assert np.linalg.norm(land - disc) > (10 + CUBE_MM / 2) * cf.MM  # beyond the round part's edge
+    # nowhere to push it (the pan in a corner, the cube's way out over the frame everywhere): not tried, nothing moves
+    x0, y0 = cf.GLASS[:2]
+    prim.scene.update(pan=_pan(x0 + 12 * cf.MM, y0 + 12 * cf.MM))
+    n = len(prim.log)
+    assert not prim.cube_off_pan("cube_blue", direction=(-1, 0)) and len(prim.log) == n
+
+
+def test_rope_onto_and_off_the_slot(prim):
+    """Kei, 2026-12-01: the rope is taken where it is nearest the slot, raised, carried over the slot and let go; off
+    again: raised and carried ROPE_OFF_MM away from the slot, put down."""
+    slot = _obj(0.55, 0.55, 15, 16, 25.5)  # the glass is 112 mm across
+    prim.scene.update(slot=slot, rope=_rope((0.12, 0.36), 0.0, length_mm=60))
+    assert not prim.rope_touches_slot()
+    poses = _poses(prim)
+    assert prim.rope_onto_slot(0) and prim.env.held == []
+    over = [q for l, q in poses if l == "rope onto slot: over the slot"][-1]
+    assert over[2] == 1.0 and np.allclose(over[:2], list(prim._cmd(slot.xy, over[3]).values()), atol=1e-4)
+    # too far from the slot: not tried
+    prim.scene["rope"] = _rope((0.1, 0.1), 0.0, length_mm=40)
+    n = len(prim.log)
+    assert not prim.rope_onto_slot(0) and len(prim.log) == n
+    # lying across the slot: seen from below it ends at the slot's outline
+    prim.scene["rope"] = _rope((0.12, 0.55), 0.0, length_mm=(0.55 - 0.12) / cf.MM - 7.5 - 3)  # its end 1 mm into the slot's outline
+    assert prim.rope_touches_slot()
+    poses.clear()
+    assert prim.rope_off_slot(0) and prim.env.held == []
+    labels = [l for l, _ in poses]
+    i, j = labels.index("rope off slot: close"), labels.index("rope off slot: put down")
+    assert "rope off slot: raise" in labels[i:j]
+    put = poses[j][1]
+    tips = lambda q: np.asarray(q[:2]) - (np.asarray(list(prim._cmd((0, 0), q[3]).values())))
+    assert np.linalg.norm(tips(put) - np.asarray(slot.xy)) > np.linalg.norm(tips(poses[i][1]) - np.asarray(slot.xy)) + 20 * cf.MM
+
+
+def test_play_draws_the_new_primitives(prim):
+    """cube_onto_pan while nothing is on the pan, cube_off_pan once a cube is; rope_onto_slot while the rope lies near
+    it, rope_off_slot once they touch."""
+    rng = np.random.default_rng(1)
+    prim.scene.update(cube_blue=_obj(0.3, 0.42, 10, 10), slot=_obj(0.6, 0.35, 15, 16, 25.5), pan=_pan(0.45, 0.62),
+                      rope=_rope((0.15, 0.2), 0.0, length_mm=70))
+    assert prim.goto("test: a step", x=0.4)  # the fixture wants at least one step sent
+    kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
+    assert kinds["cube_onto_pan"] and kinds["rope_onto_slot"] and not kinds["cube_off_pan"] and not kinds["rope_off_slot"], kinds
+    disc = _pan_handle(prim.scene["pan"].footprint_xy)[0]
+    prim.scene["cube_blue"] = SimpleNamespace(status="stacked", on="pan", height_mm=10, footprint_xy=None, inferred_xy=tuple(disc), in_notch=False)
+    prim.scene["rope"] = _rope((0.15, 0.35), 0.0, length_mm=(0.6 - 0.15) / cf.MM - 7.5 - 3)
+    kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
+    assert kinds["cube_off_pan"] and kinds["rope_off_slot"] and not kinds["cube_onto_pan"] and not kinds["rope_onto_slot"], kinds

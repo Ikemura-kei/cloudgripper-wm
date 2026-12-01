@@ -9,7 +9,7 @@
   uv run scripts/debug/primitives_check.py --out DIR PRIMITIVE [PRIMITIVE ...]
 
 A PRIMITIVE is a name with its arguments after colons; they run in the order given, after one env reset (arm up,
-then home):
+home, open, then the park):
   scene_check                    is the scene fit for an episode? (park at the far side, look, list the problems)
   reset                          bring objects that are far from the glass centre back towards it
   push:pan:1,0:30                push the pan 30 mm along robot (x, y) = (1, 0)
@@ -18,6 +18,10 @@ then home):
   cube_out_of_slot:cube_blue:push   get it out again: push (tips above the prongs), drop, swing or grasp
   rope_drag:0:0.1,0              grasp the rope near end 0 (or 1) and drag it by (0.1, 0)
   slide:pan:-1,0:20              clamp the pan where it lies and slide it 20 mm along (-1, 0) on the glass
+  cube_onto_pan:cube_white       grasp the white cube and let it go just above the pan's round part
+  cube_off_pan:cube_white        push it off the pan onto free glass (or cube_off_pan:cube_white:1,0 along (1, 0))
+  rope_onto_slot:0               grasp the rope where it is nearest the slot, raise it, let it go over the slot
+  rope_off_slot:0                grasp it there, raise it, carry it 30 mm away from the slot, put it down
 
 Every move is sent as delta actions within PLAY_MAX_DELTA (x, y 0.1, height 0.25, rotation 0.25, gripper 0.75 per
 step). A window shows both views with the masks, the tips and each move's verdict. Watch it: Ctrl-C in the terminal stops
@@ -52,14 +56,15 @@ def parse(spec):
     name, *args = spec.split(":")
     conv = lambda v: tuple(map(float, v.split(","))) if "," in v else float(v) if v.replace(".", "", 1).lstrip("-").isdigit() else v
     args = [conv(v) for v in args]
-    if name == "rope_drag":
+    if name in ("rope_drag", "rope_onto_slot", "rope_off_slot"):
         args[0] = int(args[0])
     return {"reset": "reset_objects"}.get(name, name), args
 
 
 assert parse("push:pan:1,0:30") == ("push", ["pan", (1.0, 0.0), 30.0]) and parse("rope_drag:0:0.1,0") == ("rope_drag", [0, (0.1, 0.0)])
 todo = [parse(s) for s in a.primitives]
-unknown = [n for n, _ in todo if n not in ("scene_check", "reset_objects", "slide", "push", "pick_place", "cube_into_slot", "cube_out_of_slot", "rope_drag")]
+unknown = [n for n, _ in todo if n not in ("scene_check", "reset_objects", "slide", "push", "pick_place", "cube_into_slot", "cube_out_of_slot", "rope_drag",
+                                         "cube_onto_pan", "cube_off_pan", "rope_onto_slot", "rope_off_slot")]
 if unknown:
     sys.exit(f"unknown primitive(s): {unknown}")
 
