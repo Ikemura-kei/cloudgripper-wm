@@ -69,9 +69,15 @@ ROPE_OPEN = 0.45  # rope grasp: the gripper opens this far only (17.9 mm between
 ROPE_END_MM = 20.0  # ... starting this far in from either end (Kei, 2026-11-27: thinner at the tip; was 12)
 ROPE_HIDDEN_END_MM = 6.0  # ... or this far from an end that touches another object: the rope goes on out of sight there
                           # (onto the slot, under the pan; prim_34: 42 mm of rope seen, the only fits 8 to 12 mm from that end)
-ROPE_GRASP_WAYS = ((0, ROPE_OPEN), (15, ROPE_OPEN), (-15, ROPE_OPEN), (30, 0.6), (-30, 0.6))  # rope grasp: (turn off square across the
-                  # rope, deg; opening), in this order: turned, the tips stand closer to the rope and need more room
-                  # (2026-12-01, the turns that fitted prim_33/34's scenes)
+ROPE_GRASP_WAYS = ((0, ROPE_OPEN), (0, 0.55), (15, ROPE_OPEN), (-15, ROPE_OPEN), (30, 0.6), (-30, 0.6))  # rope grasp: (turn off
+                  # square across the rope, deg; opening), in this order: turned, the tips stand closer to the rope and
+                  # need more room (2026-12-01, the turns that fitted prim_33/34's scenes); 0.55 (~15.5 mm between the
+                  # tips) for a rope tracked wider than ~7 mm, which with ROPE_JITTER_MM no longer fits at ROPE_OPEN
+ROPE_JITTER_MM = 0.5  # rope grasp: a spot is taken only if it fits with the rope's outline grown this much (one cell of
+                      # the filter's grid). The rope's tracked outline moves between looks with the rope still (prim_36:
+                      # 99% of it within 0.7 mm, one cell diagonally, at most 1.1); a spot that fitted by less (turned 15
+                      # deg, tips beside the rope) was stopped on the way down ("lowering onto rope"), twice. 1.0 would
+                      # also drop the frame-corner spot that worked there
 PLAY_TWIST = (0.15, 0.4)  # play rope twist: the gripper turned this much (27 to 72 deg) while it clamps the rope
 SLOT_TOP_MM, SLOT_FLOOR_MM = 16.0, 5.0  # Slot.stl (stored upside down): walls' top, notch floor; the notch is 13.5 mm
                            # wide and 11 mm deep, so a seated cube's top (15 mm) is below the walls
@@ -143,6 +149,12 @@ def _blockers(reason: str, name: str) -> set | None:
     else:
         return None
     return None if b & {"the frame", name} else b
+
+
+def _grown(footprint_xy, mm: float) -> np.ndarray:
+    """The outline grown by `mm` all round (on the filter's grid)."""
+    c = max(cv2.findContours(cf._grow(cf._raster([footprint_xy]), mm), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], key=cv2.contourArea)[:, 0]
+    return c[:, ::-1] / cf._PX + cf._LO  # grid (column y, row x) back to robot (x, y)
 
 
 def _rope_path(footprint_xy, end: int = 0, others=()) -> list:
@@ -1031,10 +1043,14 @@ class Primitives:
         """(tips' midpoint, rot, mm from end `end`, opening) of the first spot where the filter lets the open tips go
         down around the rope in `states` (default: the scene now), or, when none does, the list of its reasons. Spots:
         every ROPE_STEP_MM along the whole rope (`_rope_path`) from end `end` (nearest `near` first, when given); at
-        each, the ways of ROPE_GRASP_WAYS (Kei, 2026-12-01: any free point will do)."""
+        each, the ways of ROPE_GRASP_WAYS (Kei, 2026-12-01: any free point will do), asked of the filter with the
+        rope ROPE_JITTER_MM larger."""
         states = self.env.states if states is None else states
         others = [o.footprint_xy for n, o in states.items() if n != "rope" and getattr(o, "footprint_xy", None) is not None]
         spots = _rope_path(states["rope"].footprint_xy, end, others)
+        rope = copy.copy(states["rope"])
+        rope.footprint_xy = _grown(rope.footprint_xy, ROPE_JITTER_MM)
+        states = {**states, "rope": rope}
         if near is not None:
             spots.sort(key=lambda sp: float(np.linalg.norm(sp[1] - np.asarray(near, float))))
         (ax, bx), (ay, by) = self.u._x_range, self.u._y_range

@@ -655,3 +655,16 @@ def test_rope_grasped_where_it_goes_out_of_sight(prim):
     path = _rope_path(fp)
     assert len(path) >= 4 and all(cv2.pointPolygonTest(np.float32(fp / cf.MM), tuple(float(v) for v in q / cf.MM), True) > 2.5 for _, q, _ in path)
     assert {round(abs(np.cos(a))) for _, _, a in path} == {0, 1}  # along x on one leg, along y on the other
+
+
+def test_rope_spot_keeps_room_for_the_outline_jitter(prim):
+    """prim_36 (robot, 2026-12-01): the rope ran along the pan and the slot. The one spot near the slot fitted only
+    turned 15 deg, by less than a millimetre; on the way down the rope's outline had moved and the filter stopped it
+    ("lowering onto rope"), twice. With the rope grown by ROPE_JITTER_MM only the spot by the frame, 51 mm from the
+    slot, is left: out of reach for rope_onto_slot, so it is not drawn."""
+    rr = _follow(prim)
+    prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim36_rope_by_pan.npz"))
+    assert prim.goto("test: a step", x=0.4)
+    spot = prim._rope_spot(0, near=prim.scene["slot"].xy)
+    assert not isinstance(spot, list) and spot[2] == 68  # mm from the end; 36 (25 mm from the slot) is the one that failed
+    assert prim._slot_rope_spot(0) is None
