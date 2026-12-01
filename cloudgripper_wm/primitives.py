@@ -614,7 +614,8 @@ class Primitives:
         end = int(rng.integers(2))
         if on("rope") and on("slot"):  # the rope over the slot, or off it when they touch (Kei, 2026-12-01)
             if self.rope_touches_slot():
-                cand["rope_off_slot"].append((end,))
+                if not isinstance(self._rope_spot(end, near=st["slot"].xy), list):
+                    cand["rope_off_slot"].append((end,))
             elif self._slot_rope_spot(end) is not None:
                 cand["rope_onto_slot"].append((end,))
         spot = self._rope_spot(end) if on("rope") else []
@@ -934,8 +935,8 @@ class Primitives:
             if not all(ax <= q[0] <= bx and ay <= q[1] <= by for q in (over, last)):
                 reason = "outside the arm's range"
                 continue
-            v = cf.check(over, down, self.env.states)
-            v = cf.check(down, last, self.env.states) if v.allowed else v
+            v = cf.check(over, down, self.env.states, [cube])  # the cube moves with the tips: as held (cube_off_pan)
+            v = cf.check(down, last, self.env.states, [cube]) if v.allowed else v
             if v.allowed:
                 return rot, start, end, land
             reason = v.reason
@@ -944,19 +945,26 @@ class Primitives:
     def cube_off_pan(self, cube: str, direction=None) -> bool:
         """Push a cube stacked on the pan off it onto free glass (Kei, 2026-12-01): the closed tips come down beside
         the pan and sweep across it PAN_PUSH_TIP_MM up (`_off_pan_plan`), then the arm looks again from PARK. True when
-        the cube is then on the glass.
+        the cube is then on the glass. During the sweep the filter takes the cube as held: pushed ahead of the tips, it
+        moves with them, and the pan under it is the 7 mm the tips pass over (prim_33: as a 17 mm pan grown by a cube,
+        every sweep was predicted to push the pan, one into the frame).
 
-        ponytail: the filter takes a pan with a cube on it as 17 mm tall and grown by a cube, so it predicts the pan
-        pushed along the whole sweep; a direction whose predicted pan would meet the frame is refused though only the
-        cube moves."""
+        ponytail: the cube's own path is not checked, only where it lands."""
         plan = self._off_pan_plan(cube, direction)
         if isinstance(plan, str):
             print(f"{cube} off pan: {plan}, not tried", flush=True)
             return False
         rot, start, end, _ = plan
-        ok = self._run(f"{cube} off pan", [("up", dict(z=1.0)), ("close", dict(grip=self.closed)), ("turn", dict(rot=rot)),
-                                            ("beside the pan", self._cmd(start, rot)), ("down", dict(z=z_for_tip(PAN_PUSH_TIP_MM))),
-                                            ("push", self._cmd(end, rot)), ("up", dict(z=1.0))])
+        if not self._run(f"{cube} off pan", [("up", dict(z=1.0)), ("close", dict(grip=self.closed)), ("turn", dict(rot=rot)),
+                                             ("beside the pan", self._cmd(start, rot))]):
+            return False
+        self.env.held = [cube]
+        try:
+            ok = all(self.goto(f"{cube} off pan: {label}", **kw) for label, kw in
+                     (("down", dict(z=z_for_tip(PAN_PUSH_TIP_MM))), ("push", self._cmd(end, rot))))
+        finally:
+            self.env.held = []
+        ok = self.goto(f"{cube} off pan: up", z=1.0) and ok
         if not (ok and self.goto(f"{cube} off pan: to the park to look", x=PARK[0], y=PARK[1])):
             return False
         st = self.env.look_again()[cube]

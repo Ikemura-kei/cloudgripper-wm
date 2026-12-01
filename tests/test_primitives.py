@@ -1,5 +1,6 @@
 """Play primitives on the mock robot with a made-up scene (cell 20): the sequences run, and a blocked move gives up."""
 import collections
+from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
@@ -573,6 +574,8 @@ def test_cube_onto_and_off_the_pan(prim):
     push = [q for l, q in poses if l == "cube_blue off pan: push"]
     assert push and np.isclose(cf.tip_mm(push[-1][2]), PAN_PUSH_TIP_MM) and not any(b for l, b in prim.log if "off pan" in l)
     assert np.linalg.norm(land - disc) > (10 + CUBE_MM / 2) * cf.MM  # beyond the round part's edge
+    # during the sweep the cube is held (moves with the tips), not part of a 17 mm pan; afterwards nothing is held
+    assert ("cube_blue off pan: push", False) in prim.log and prim.env.held == []
     # nowhere to push it (the pan in a corner, the cube's way out over the frame everywhere): not tried, nothing moves
     x0, y0 = cf.GLASS[:2]
     prim.scene.update(pan=_pan(x0 + 12 * cf.MM, y0 + 12 * cf.MM))
@@ -621,3 +624,14 @@ def test_play_draws_the_new_primitives(prim):
     prim.scene["rope"] = _rope((0.15, 0.35), 0.0, length_mm=(0.6 - 0.15) / cf.MM - 7.5 - 3)
     kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
     assert kinds["cube_off_pan"] and kinds["rope_off_slot"] and not kinds["cube_onto_pan"] and not kinds["rope_onto_slot"], kinds
+
+
+def test_cube_off_the_pan_in_a_cluster(prim):
+    """prim_33 (2026-12-01, robot): the white cube on the pan, the slot and the rope against it. With the pan taken
+    as 17 mm and grown by a cube every sweep was refused (one predicted to push the pan into the frame); with the
+    cube as pushed along, one fits."""
+    rr = _follow(prim)
+    prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim33_cube_on_pan.npz"))
+    plan = prim._off_pan_plan("cube_white")
+    assert not isinstance(plan, str), plan
+    assert prim.cube_off_pan("cube_white") is False and ("cube_white off pan: push", False) in prim.log  # done (the mock scene stays)
