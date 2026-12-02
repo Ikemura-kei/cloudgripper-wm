@@ -171,3 +171,28 @@ def test_cube_in_the_notch_far_wall_found_at_any_distance(monkeypatch):
     monkeypatch.setattr(st, "NOTCH_REACH_CUBES", 0.0)  # the old fixed 60 px
     tr.states = {n: st.ObjectState(n, "unaccounted") for n in st.INVENTORY}
     assert not tr._update()["cube_blue"].in_notch
+
+
+def test_cube_under_the_rope_over_the_slot():
+    """prim_39 (robot, 2026-12-02): the rope put onto the slot lay along the notch over the blue cube; from a fresh
+    start neither view saw the cube, it was "unaccounted" and the filter blocked every move. Seen nowhere while the
+    rope lies over the slot, a cube is in the notch (only there is it low enough to hide under the rope); without the
+    rope over the slot nothing is assumed."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    z = np.load(Path(__file__).parent / "data/scenes/prim39_rope_over_cube.npz", allow_pickle=True)
+    tr = st.SceneTracker.__new__(st.SceneTracker)
+    tr.base, tr.top = SimpleNamespace(masks={}), SimpleNamespace(masks={})
+    tr._top_sat, tr._top_hsv, tr.H = None, np.zeros((720, 1280, 3), np.uint8), np.eye(3)
+    tr._px_to_xy = lambda pts: np.asarray(pts, float).reshape(-1, 2) / 1000
+    tr.states = {n: st.ObjectState(n, "unaccounted") for n in st.INVENTORY}
+    for k in z.files:
+        if ".mask_" in k:
+            n, view = k.split(".mask_")
+            shape = (480, 640) if view == "base" else (720, 1280)
+            (tr.base if view == "base" else tr.top).masks[n] = np.unpackbits(z[k])[: shape[0] * shape[1]].reshape(shape).astype(bool)
+    s = tr._update()["cube_blue"]
+    assert s.status == "stacked" and s.on == "slot" and s.in_notch
+    tr.states = {n: st.ObjectState(n, "unaccounted") for n in st.INVENTORY}
+    tr.top.masks["rope"] = np.zeros((720, 1280), bool)
+    assert tr._update()["cube_blue"].status == "unaccounted"

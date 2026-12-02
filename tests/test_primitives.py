@@ -626,6 +626,11 @@ def test_play_draws_the_new_primitives(prim):
     prim.scene["rope"] = _rope((0.15, 0.35), 0.0, length_mm=(0.6 - 0.15) / cf.MM - 7.5 - 3)
     kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
     assert kinds["cube_off_pan"] and kinds["rope_off_slot"] and not kinds["cube_onto_pan"] and not kinds["rope_onto_slot"], kinds
+    # a cube seated in the notch: the rope is not put over it (prim_39: it hid the cube from both views)
+    prim.scene["cube_blue"] = SimpleNamespace(status="stacked", on="slot", height_mm=10, footprint_xy=None, inferred_xy=(0.6, 0.35), in_notch=True)
+    prim.scene["rope"] = _rope((0.15, 0.2), 0.0, length_mm=70)
+    kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
+    assert kinds["rope_off_slot"] and not kinds["rope_onto_slot"], kinds
 
 
 def test_cube_off_the_pan_in_a_cluster(prim):
@@ -706,3 +711,19 @@ def test_notch_push_holds_the_cube(prim):
     prim.env._tracker.step = flip
     prim.cube_out_of_slot("cube_blue", "push")
     assert ("cube_blue out of slot (push): push", False) in prim.log and prim.env.held == []
+
+
+def test_rope_over_the_slot_taken_off(prim):
+    """prim_39 (robot, 2026-12-02): from below, the rope's mask ran across the slot it lay on, and the slot's width
+    passed for the rope's middle: the only grasp spots were on the slot. The rope over other objects is cut out; with
+    the cube in the notch under it (the tracker's rule), rope_off_slot grasps it beside the slot and carries it off."""
+    rr = _follow(prim)
+    sc = rr.load_scene(Path(__file__).parent / "data/scenes/prim39_rope_over_cube.npz")
+    sc["cube_blue"] = SimpleNamespace(status="stacked", on="slot", height_mm=10, footprint_xy=None, inferred_xy=tuple(sc["slot"].xy),
+                                      in_notch=True, notch_share=1.0, xy=None)
+    prim.scene.clear(); prim.scene.update(sc)
+    slot = cv2.convexHull(np.float32(sc["slot"].footprint_xy / cf.MM))
+    others = [o.footprint_xy for n, o in sc.items() if n != "rope" and o.footprint_xy is not None]
+    path = _rope_path(sc["rope"].footprint_xy, 0, others)
+    assert len(path) >= 5 and all(cv2.pointPolygonTest(slot, tuple(float(v) for v in q / cf.MM), False) < 0 for _, q, _ in path)
+    assert prim.rope_off_slot(0) and ("rope off slot: put down", False) in prim.log

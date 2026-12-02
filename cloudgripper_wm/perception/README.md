@@ -143,6 +143,12 @@ the pan is good to about half a cube and its angle is not estimated; it is not a
   one that sees at least `NOTCH_SEEN_FRAC` (0.6) of a whole cube; one that sees less keeps it in the notch however
   many come (play_1 episode 15, 2026-11-30: the park passed over the slot with most of the cube hidden, it read as
   lying on the slot, 26 mm, above the tips at the top height minus `CLEAR_MM`, and the filter held the arm there).
+- A cube seen in neither view, with nothing before to go by (a fresh start), is taken to be in the notch when the
+  rope lies over the slot in the top view: its mask within `ROPE_OVER_SLOT_PX` (15 px) of the slot's convex outline
+  covers a third of a cube's top-view area, and the slot is seen from below. Only in the notch is a cube low enough
+  for the 8 mm rope to hide it from above (prim_39, 2026-12-02: the rope put onto the slot lay along the notch over the
+  blue cube; "unaccounted" blocked every move). Not when the other cube is already in the notch. A cube that really
+  left the cell while the rope lies over the slot reads as in the notch until the rope is moved.
 - A status changes only by what the masks show. `refresh` is what adds an object that newly appears on the glass
   (a cube that fell off the pan); between refreshes such a cube stays `stacked` or becomes `unaccounted`.
 

@@ -161,7 +161,8 @@ def _grown(footprint_xy, mm: float) -> np.ndarray:
 def _rope_path(footprint_xy, end: int = 0, others=()) -> list:
     """[(mm along the rope from end `end`, point (robot x, y), rope direction there (rad))], every ROPE_STEP_MM from
     ROPE_END_MM in from that end to ROPE_END_MM from the other (ROPE_HIDDEN_END_MM for an end within 3 mm of one of
-    the outlines `others`: not the rope's tip, the rope goes on out of sight there). Measured along the rope, through
+    the outlines `others`: not the rope's tip, the rope goes on out of sight there; the rope over them is cut out, the
+    largest piece kept). Measured along the rope, through
     its outline filled at 0.5 mm (bends and U shapes included): the ends are the two points farthest apart that way;
     each point is the most central one at that distance, its direction the main axis of the central cells within 6 mm
     along the rope."""
@@ -170,6 +171,12 @@ def _rope_path(footprint_xy, end: int = 0, others=()) -> list:
     lo = fp.min(0) - 4
     m = np.zeros(tuple(np.ceil(fp.max(0) - lo + 4).astype(int)[::-1]), np.uint8)
     cv2.fillPoly(m, [np.round(fp - lo).astype(np.int32)], 1)
+    for o in others:  # where the rope lies over another object, from below that object is seen, and no rope to take
+        cv2.fillPoly(m, [np.round(np.asarray(o, float) / cf.MM * 2 - lo).astype(np.int32)], 0)  # (prim_39: the rope's
+    k, lab, stats, _ = cv2.connectedComponentsWithStats(m)  # mask ran across the slot, whose width passed for its middle)
+    if k < 2:
+        return []
+    m = (lab == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)  # the longest piece
     dt = cv2.distanceTransform(m, cv2.DIST_L2, 5)
     cells = np.argwhere(m)  # (row, col)
     index = {tuple(c): i for i, c in enumerate(cells)}
@@ -691,7 +698,7 @@ class Primitives:
             gap = _gap_mm(st["rope"].footprint_xy, st["slot"].footprint_xy)
             if gap <= ROPE_REACH_MM:
                 cand["rope_off_slot"].append((end,))
-            if gap > cf.CONTACT_MM + 1:
+            if gap > cf.CONTACT_MM + 1 and not notch:  # into an empty notch: over a seated cube the rope hides it (prim_39)
                 cand["rope_onto_slot"].append((end,))
         if on("rope") and (not isinstance(spot, list) or self._rope_room(spot, end)):  # a spot fits, or a push makes one
             mode = int(rng.integers(3))  # drag, twist or both, both in one move or one after the other (Kei, 2026-11-27)

@@ -61,6 +61,8 @@ HIDDEN_INSIDE = 0.95  # ... or while this share of it lies within that mask (+4 
                       # episode 3: fingers 3 mm from the white cube hid half of its top, the centre moved 15 px)
 NOTCH_SEEN_FRAC = 0.6  # a cube read in the slot's notch is believed out of it only when the top view sees this share of
                        # a whole cube (AREA_PX): less, and the arm hides the slot's walls too (play_1 episode 15)
+ROPE_OVER_SLOT_PX = 15  # the rope's top-view mask this near the slot's outline, over a third of a cube's top-view area:
+                        # the rope lies over the slot (prim_39: 2274 px; a cube can hide only in the notch under it)
 IN_NOTCH_FRAC = 0.8  # share of a cube's top-view mask inside the slot's outline for it to count as in the notch
 NOTCH_RED_REACH_PX = 60  # slot-red pixels this near the slot's mask count as the slot (its other wall). prim_29: seen
                          # along the notch, the back wall lay over 20 px (the old reach) above the front one, the
@@ -564,6 +566,9 @@ class SceneTracker:
                     m = np.zeros_like(m)  # not a cube (a robot part, or the mask ran along the rail): not seen from below
                 stream.masks[name] = m
         top_seen = {n: m for n, m in self.top.masks.items() if m.sum() >= 150}
+        rope_over_slot = "rope" in top_seen and "slot" in top_seen and (top_seen["rope"] & cv2.dilate(
+            cv2.fillConvexPoly(np.zeros(top_seen["slot"].shape, np.uint8), cv2.convexHull(np.argwhere(top_seen["slot"])[:, ::-1]), 1),
+            np.ones((2 * ROPE_OVER_SLOT_PX + 1,) * 2, np.uint8)).astype(bool)).sum() >= AREA_PX["cube"][1] / 3
         for name in INVENTORY:
             mb, mt = self.base.masks.get(name), self.top.masks.get(name)
             kind = name.split("_")[0]
@@ -646,6 +651,13 @@ class SceneTracker:
                 else:
                     s.inferred_px = tuple(b[0])
                 s.inferred_xy = tuple(float(v) for v in self._px_to_xy([s.inferred_px])[0])
+            if s.status == "unaccounted" and name.startswith("cube") and name not in top_seen and rope_over_slot and ms is not None \
+                    and ms.any() and not any(getattr(self.states.get(c), "in_notch", False) for c in INVENTORY if c.startswith("cube") and c != name):
+                # seen nowhere while the rope lies over the slot: only in the notch is a cube low enough for the 8 mm
+                # rope to hide it from above, and there the slot hides it from below (prim_39, 2026-12-02: the rope
+                # put onto the slot lay along the notch over the blue cube; from a fresh start the cube was
+                # "unaccounted" and every move was blocked). With a moment before to go by, notch_hidden keeps it
+                in_the_notch()
             clear = name in top_seen and top_seen[name].sum() >= NOTCH_SEEN_FRAC * AREA_PX["cube"][1]
             if was_in_notch and name in top_seen and not (s.status == "stacked" and s.on == "slot" and s.in_notch) and (not clear or not prev.doubt):
                 # one picture says it left the notch and nothing sees it on the glass: kept for this picture (play_1
