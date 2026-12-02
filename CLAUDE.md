@@ -828,7 +828,11 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   cubes only (`PLAY_CARRY`) until the slot and pan grasps have run supervised; targets keep objects EDGE_MM + 5 mm
   from the frame. Pushes (up to 8 directions per object), rope drags and pushes out of the slot are offered only when
   they fit as the scene is now (play_1: three of five primitives were refused or stopped); about 0.3 s per draw.
-- Not written yet: the rope into and out of the slot.
+- `rope_onto_slot` / `rope_off_slot` (2026-12-01): the rope grasped at any part (the spot nearest the slot first; a
+  straight grasp anywhere before a turned one, the rope's outline 0.5 mm larger when planning: it jitters between
+  looks), turned along the notch and let go just above the slot; off: raised and carried 30 or 20 mm, the carry
+  ending farthest from the slot. `cube_onto_pan` / `cube_off_pan` the same day. The notch push moves neighbours
+  out of its tips' way first (`_unblock`, never against the slot).
 - `tests/test_primitives.py` runs the sequences on the mock robot. `scripts/debug/primitives_check.py --out DIR
   reset push:pan:1,0:30 ...` is the supervised live run (window + video; `--mock` for a dry run).
   `cloudgripper_wm/envs/filter_view.py` is the window/video helper both debug scripts share.

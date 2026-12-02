@@ -345,8 +345,8 @@ def test_cube_out_of_slot(prim, way):
     # the mock scene does not move: as long as the tracker still reports it in the slot, it is not done (a push is
     # tried NOTCH_PUSH_TRIES times)
     plans, plan = [], prim._notch_push
-    prim._notch_push = lambda c: (plans.append(c), plan(c))[1]
-    assert not prim.cube_out_of_slot("cube_blue", way) and prim.log[-1][0] == "cube_blue out of slot: back home to look"
+    prim._notch_push = lambda c, ways=None: (plans.append(c), plan(c, ways))[1]
+    assert not prim.cube_out_of_slot("cube_blue", way) and prim.log[-1][0] == "cube_blue out of slot: to the park to look"
     assert len(plans) == (NOTCH_PUSH_TRIES if way == "push" else 0)
     prim._notch_push = plan
     assert not any(b for _, b in prim.log), [l for l, b in prim.log if b]  # nothing blocked
@@ -661,10 +661,33 @@ def test_rope_spot_keeps_room_for_the_outline_jitter(prim):
     """prim_36 (robot, 2026-12-01): the rope ran along the pan and the slot. The one spot near the slot fitted only
     turned 15 deg, by less than a millimetre; on the way down the rope's outline had moved and the filter stopped it
     ("lowering onto rope"), twice. With the rope grown by ROPE_JITTER_MM only the spot by the frame, 51 mm from the
-    slot, is left: out of reach for rope_onto_slot, so it is not drawn."""
+    slot, is left. prim_37: again a turned grasp near the slot (30 deg) was stopped, while straight ones fitted 30 to
+    49 mm from it; a straight grasp anywhere now comes before a turned one, and rope_onto_slot takes any part of the
+    rope (Kei, 2026-12-02)."""
     rr = _follow(prim)
     prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim36_rope_by_pan.npz"))
     assert prim.goto("test: a step", x=0.4)
     spot = prim._rope_spot(0, near=prim.scene["slot"].xy)
     assert not isinstance(spot, list) and spot[2] == 68  # mm from the end; 36 (25 mm from the slot) is the one that failed
-    assert prim._slot_rope_spot(0) is None
+    prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim37_rope_beside_slot.npz"))
+    spot = prim._rope_spot(0, near=prim.scene["slot"].xy)
+    assert spot[2] == 44 and spot[3] == 0.45  # straight, 30 mm from the slot; 84 (turned 30 deg) is the one that failed
+    assert prim.rope_onto_slot(0) and ("rope onto slot: over the slot", False) in prim.log
+
+
+def test_cube_pushed_out_of_the_notch_after_making_room(prim):
+    """prim_37 (robot, 2026-12-02): the blue cube sat in the notch, the white cube and the pan by the slot's end. When
+    the tips of the notch push come down on a neighbour it is moved first, as for a grasp, and never against the slot
+    (with the slot it would be pushed along)."""
+    rr = _follow(prim)
+    sc = rr.load_scene(Path(__file__).parent / "data/scenes/prim37_rope_beside_slot.npz")
+    del sc["rope"]  # rope_off_slot took it away from the slot afterwards: then the push fits as it is
+    prim.scene.clear(); prim.scene.update(sc)
+    p0, p2, rot, z = prim._notch_push("cube_blue")
+    tip = cf.check(p0, [*p0[:2], z, rot, prim.open], prim.scene).fingers[0].mean(0)
+    prim.scene["cube_white"] = _obj(*tip, 10, 10)  # now on one tip's way down
+    assert isinstance(prim._notch_push("cube_blue"), str)
+    prim.cube_out_of_slot("cube_blue", "push")  # the mock cube stays in the notch: only the moves are checked
+    labels = [l for l, _ in prim.log]
+    assert labels.index("push cube_white: push") < labels.index("cube_blue out of slot (push): push")
+    assert _gap_mm(prim.scene["cube_white"].footprint_xy, prim.scene["slot"].footprint_xy) > cf.CONTACT_MM + 1

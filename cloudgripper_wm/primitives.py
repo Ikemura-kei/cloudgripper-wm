@@ -90,6 +90,7 @@ SLOT_TOP_MM, SLOT_FLOOR_MM = 16.0, 5.0  # Slot.stl (stored upside down): walls' 
 NOTCH_PUSH_Z = 0.15
 NOTCH_PUSH_PAST_MM = 8.0   # the push ends with the cube's back face this far past the slot's side (2 mm left it on
                            # the edge, prim_20)
+NOTCH_ROOM_ROUNDS = 2  # cube out of the slot by pushing: objects moved out of the tips' way first, one a round
 NOTCH_PUSH_TRIES = 1       # pushes while the cube is still seen in the notch afterwards. Was 3: prim_21 (2026-11-26)
                            # then carried the slot and pushed again, unattended, and a finger pressed on the slot's edge
 NOTCH_PUSH_GAP_MM = 4.0    # ... and it comes down this far from the slot's side (2 mm was refused in prim_17: the tracked
@@ -109,7 +110,7 @@ CUBE_MM = 10.0  # a cube's side
 PAN_DROP_MM = 3.0  # a cube is let go with the tips this far above the pan's top (as SLOT_DROP_MM)
 PAN_PUSH_TIP_MM = 10.0  # pushing a cube off the pan: tips this far up, 3 mm above the 7 mm pan, below the cube's top (17)
 OFF_PAN_MM = 3.0  # ... until the cube's near face is this far past the pan's outline
-ROPE_REACH_MM = 40.0  # rope onto the slot: only a grasp spot within this of the slot's centre (the glass is 112 mm across)
+ROPE_REACH_MM = 40.0  # play offers rope_off_slot while the rope comes this close to the slot (outline to outline; the glass is 112 mm across)
 ROPE_OFF_MM = 30.0  # rope off the slot: carried this far away from the slot, raised (Kei: raise and drag)
 PLAY_SLIDE = ("pan",)  # play slide (clamped where it lies, moved along the glass): the pan, the one object not carried (Kei,
                        # 2026-11-27: play_1 never used it; by the frame it has no push, and contacts took it 10 -> 7 mm)
@@ -463,8 +464,13 @@ class Primitives:
         again (grasp: its spots once more; reset: its next step).
 
         ponytail: one object at a time, predicted as a rigid outline shift (what a push takes along, rotation and the
-        rope's bending are ignored); the closed loop makes up for it, as long as each move helps on its own."""
+        rope's bending are ignored); the closed loop makes up for it, as long as each move helps on its own.
+        A move that ends touching `name`, or what it stands on, is not one (prim_37's scene: the pan pushed against the
+        slot the cube was to be pushed out of; the push would then have taken the pan and the rope along)."""
         ways = [(f, b, mm) for f, r, mm in ways if (b := _blockers(r, name))]
+        st = self.env.states.get(name)
+        base = st.on if st is not None and st.status == "stacked" else name
+        base_fp = getattr(self.env.states.get(base), "footprint_xy", None)
         x0, y0, x1, y1 = cf.GLASS
         m = (EDGE_MM + 5) * cf.MM
         inside = lambda fp: fp[:, 0].min() > x0 + m and fp[:, 0].max() < x1 - m and fp[:, 1].min() > y0 + m and fp[:, 1].max() < y1 - m
@@ -495,7 +501,8 @@ class Primitives:
                                   lambda n=n, s=s: any(self._lower(*sp).allowed for sp in self._grasp_spots(n, s, lift=True))))
             for label, v, run, fits in moves:
                 moved = fp + v
-                if self._skip(label) or (n != "rope" and not inside(moved)):
+                if self._skip(label) or (n != "rope" and not inside(moved)) \
+                        or (base_fp is not None and _gap_mm(moved, base_fp) <= cf.CONTACT_MM + 1):
                     continue
                 out = [b for f, b, mm in ways if n in b and min(_gap_mm(p, moved) for p in f) > mm]
                 if out:
@@ -684,7 +691,7 @@ class Primitives:
             gap = _gap_mm(st["rope"].footprint_xy, st["slot"].footprint_xy)
             if gap <= ROPE_REACH_MM:
                 cand["rope_off_slot"].append((end,))
-            if gap > cf.CONTACT_MM + 1 and self._slot_rope_spot(end) is not None:
+            if gap > cf.CONTACT_MM + 1:
                 cand["rope_onto_slot"].append((end,))
         if on("rope") and (not isinstance(spot, list) or self._rope_room(spot, end)):  # a spot fits, or a push makes one
             mode = int(rng.integers(3))  # drag, twist or both, both in one move or one after the other (Kei, 2026-11-27)
@@ -871,8 +878,9 @@ class Primitives:
             and self._run(f"{cube} into slot", [("down", dict(z=z_for_tip(slot.height_mm + SLOT_DROP_MM)))]) \
             and self._let_go(f"{cube} into slot") and self.goto(f"{cube} into slot: up", z=1.0)
 
-    def _notch_push(self, cube: str):
-        """(start pose, end pose, rot, z) for pushing `cube` out of the slot's notch with one open tip, or why not."""
+    def _notch_push(self, cube: str, ways: list | None = None):
+        """(start pose, end pose, rot, z) for pushing `cube` out of the slot's notch with one open tip, or why not.
+        `ways`: each blocked way is appended as `_unblock` takes it."""
         slot, cs = self._on_glass("slot", say=False), self.env.states.get(cube)
         if slot is None or cs is None or not (cs.status == "stacked" and cs.on == "slot" and getattr(cs, "in_notch", False)):
             return "it is not seen in the slot's notch"
@@ -893,6 +901,8 @@ class Primitives:
             v = cf.check(p1, p2, self.env.states) if v.allowed else v
             if v.allowed and all(ax <= q[0] <= bx and ay <= q[1] <= by for q in (p0, p2)):
                 return p0, p2, rot, z
+            if not v.allowed and ways is not None:
+                ways.append((v.fingers, v.reason, cf.LOWER_MM + UNBLOCK_MARGIN_MM))
             reason = v.reason if not v.allowed else "outside the arm's range"
         return f"no room for the tips ({reason})"
 
@@ -912,13 +922,21 @@ class Primitives:
         along, notch = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
         mm = cf.MM
         if way == "push":
-            plan = self._notch_push(cube)
+            ways = []
+            plan = self._notch_push(cube, ways)
+            # the tips come down on neighbours (prim_37: the white cube and the pan at the slot's end): move them, one
+            # a round, as a grasp does (`_unblock`); never the slot, the cube is in it
+            for _ in range(NOTCH_ROOM_ROUNDS):
+                if not (isinstance(plan, str) and self._unblock(cube, [w for w in ways if "slot" not in w[1]])):
+                    break
+                ways = []
+                plan = self._notch_push(cube, ways)
             if isinstance(plan, str) and not move_slot:
                 print(f"{cube} out of slot (push): {plan}, not tried (move_slot=True carries the slot out first)", flush=True)
                 return False
             if isinstance(plan, str):  # no room where the slot is (its notch towards the frame): carry it out first
                 print(f"{cube} out of slot (push): {plan}; moving the slot first", flush=True)
-                if not (self.pick_place("slot", self._free_spot("slot")) and self.goto(f"{cube} out of slot: home to look", x=0.5, y=0.5)):
+                if not (self.pick_place("slot", self._free_spot("slot")) and self.goto(f"{cube} out of slot: to the park to look", x=PARK[0], y=PARK[1])):
                     return False
                 self.env.look_again()
                 plan = self._notch_push(cube)
@@ -952,8 +970,9 @@ class Primitives:
             ok = ok and self.place(self._free_spot(cube))
         else:
             raise ValueError(f"way must be push, drop, swing or grasp, not {way!r}")
-        # did it come out? From home, where nothing hides the slot (the tracker only knows after looking again)
-        if not (ok and self.goto(f"{cube} out of slot: back home to look", x=0.5, y=0.5)):
+        # did it come out? From the park, where the arm hides nothing (the tracker only knows after looking again;
+        # from home, over the slot, the arm hid a seated cube on 2026-12-01)
+        if not (ok and self.goto(f"{cube} out of slot: to the park to look", x=PARK[0], y=PARK[1])):
             return False
         st = self.env.look_again()[cube]
         if st.status != "on_glass":
@@ -1042,9 +1061,10 @@ class Primitives:
     def _rope_spot(self, end: int, states=None, near=None):
         """(tips' midpoint, rot, mm from end `end`, opening) of the first spot where the filter lets the open tips go
         down around the rope in `states` (default: the scene now), or, when none does, the list of its reasons. Spots:
-        every ROPE_STEP_MM along the whole rope (`_rope_path`) from end `end` (nearest `near` first, when given); at
-        each, the ways of ROPE_GRASP_WAYS (Kei, 2026-12-01: any free point will do), asked of the filter with the
-        rope ROPE_JITTER_MM larger."""
+        every ROPE_STEP_MM along the whole rope (`_rope_path`) from end `end` (nearest `near` first, when given) (Kei,
+        2026-12-01: any free point will do), asked of the filter with the rope ROPE_JITTER_MM larger. The ways of
+        ROPE_GRASP_WAYS in turn, each at every spot before the next way: a straight grasp anywhere before a turned one
+        (prim_36 and prim_37: the turned grasps near the slot passed the plan, and both were stopped on the way down)."""
         states = self.env.states if states is None else states
         others = [o.footprint_xy for n, o in states.items() if n != "rope" and getattr(o, "footprint_xy", None) is not None]
         spots = _rope_path(states["rope"].footprint_xy, end, others)
@@ -1055,8 +1075,8 @@ class Primitives:
             spots.sort(key=lambda sp: float(np.linalg.norm(sp[1] - np.asarray(near, float))))
         (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
         reasons = []
-        for k, p, along in spots:
-            for turn, grip in ROPE_GRASP_WAYS:
+        for turn, grip in ROPE_GRASP_WAYS:
+            for k, p, along in spots:
                 rot = ((along + np.pi / 2 + np.deg2rad(turn)) % np.pi) / np.pi
                 over = [*self._cmd(p, rot).values(), 1.0, rot, grip]
                 if not (ax <= over[0] <= bx and ay <= over[1] <= by):
@@ -1144,25 +1164,18 @@ class Primitives:
             self.env.held = [*self.env.held, "rope"]
         return ok
 
-    def _slot_rope_spot(self, end: int):
-        """The rope's grasp spot nearest the slot (`_rope_spot`), when within ROPE_REACH_MM of the slot's centre."""
-        slot = self._on_glass("slot", say=False)
-        if slot is None or self._on_glass("rope", say=False) is None:
-            return None
-        spot = self._rope_spot(end, near=slot.xy)
-        return None if isinstance(spot, list) or np.linalg.norm(spot[0] - np.asarray(slot.xy, float)) > ROPE_REACH_MM * cf.MM else spot
-
     def rope_onto_slot(self, end: int = 0) -> bool:
-        """Grasp the rope where it is nearest the slot (within ROPE_REACH_MM of its centre), raise it, turn it to lie
-        along the notch (the slot's width), carry it over the slot, lower it to just above the slot's top (as the
+        """Grasp the rope at any part, the spot nearest the slot first (Kei, 2026-12-02: not just the ends; was
+        within 40 mm of the slot only, which left prim_37 one turned grasp), raise it, turn it to lie along the notch (the slot's width), carry it over the slot, lower it to just above the slot's top (as the
         filter has it: a cube in the notch raises it) and let go: it falls into the notch, or onto what is in it (Kei,
         2026-12-01; prim_34: carried without the turn, it lay along the slot's length and rested on both walls).
         `rope_off_slot` takes it off.
 
         ponytail: the rest of the rope trails over the glass during the carry; the filter does not see it pull."""
-        slot, spot = self._on_glass("slot"), self._slot_rope_spot(end)
-        if spot is None:
-            print("rope onto slot: no grasp spot on the rope near the slot, not tried", flush=True)
+        slot = self._on_glass("slot")
+        spot = self._rope_spot(end, near=slot.xy) if slot is not None and self._on_glass("rope") is not None else []
+        if isinstance(spot, list):
+            print("rope onto slot: no grasp spot on the rope, not tried", flush=True)
             return False
         p, rot, k, grip = spot
         r1 = (_rect_angle(slot.footprint_xy)[0] % np.pi) / np.pi  # gripper across the notch: the rope held across the tips runs along it
