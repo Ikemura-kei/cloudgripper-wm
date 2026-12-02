@@ -196,3 +196,25 @@ def test_cube_under_the_rope_over_the_slot():
     tr.states = {n: st.ObjectState(n, "unaccounted") for n in st.INVENTORY}
     tr.top.masks["rope"] = np.zeros((720, 1280), bool)
     assert tr._update()["cube_blue"].status == "unaccounted"
+
+
+def test_cube_in_the_notch_beside_the_pan():
+    """play_2 episode 3 (robot, 2026-12-02): the white cube sat in the slot's notch, the pan right in front of the slot
+    in the top view; the cube's outline touched more of the pan than of the slot's walls, it read as on the pan, and
+    cube_off_pan was drawn. Inside the slot's outline, a cube is in the notch."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    import cv2
+    d = st.load_states(Path(__file__).parent / "data/scenes/play2_ep03_state.npz")
+    tr = st.SceneTracker.__new__(st.SceneTracker)
+    tr.base, tr.top = SimpleNamespace(masks={}), SimpleNamespace(masks={})
+    top = cv2.imread(str(Path(__file__).parent / "data/scenes/play2_ep03_top.jpg"))
+    tr._top_sat, tr._top_hsv, tr.H = None, cv2.cvtColor(top, cv2.COLOR_BGR2HSV), np.eye(3)
+    tr._px_to_xy = lambda pts: np.asarray(pts, float).reshape(-1, 2) / 1000
+    tr.states = {n: st.ObjectState(n, "unaccounted") for n in st.INVENTORY}
+    for n, s in d.items():
+        for view, stream in (("base", tr.base), ("top", tr.top)):
+            if s.get(f"mask_{view}") is not None:
+                stream.masks[n] = s[f"mask_{view}"]
+    s = tr._update()["cube_white"]
+    assert s.status == "stacked" and s.on == "slot" and s.in_notch

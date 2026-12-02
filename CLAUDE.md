@@ -822,8 +822,13 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   notch stopped play_1 episode 13; it was seated, the tracker had missed the slot's far wall); a rigid object within `EDGE_MM` (10 mm,
   first guess) of the frame; the rope only when all of it is (Kei: any part well inside can be dragged). The collection runs reset_objects once on problems, checks
   again, then stops for a person. Runs in primitives_check.py as `scene_check`. Not yet run on the robot.
-- `random_primitive(rng)` for play (Kei, 2026-11-27): the object first, evenly among those with a candidate (with the
-  kind first, play_1 episode 5 moved only the white cube), then one of its candidates by `PLAY_WEIGHTS` (pick-and-place,
+- `random_primitive(rng)` for play (Kei, 2026-11-27): a cube in the notch or on the pan, or the rope over the slot (the
+  tracker's `over`, from the top view; it also fires for a rope lying along the slot's front), is taken off first
+  `PLAY_RESTORE` (0.6) of the time; one that failed is not drawn again in that episode (`failed`; Kei, 2026-12-02: play_2's white cube
+  stayed in the slot for 9 episodes). Otherwise the object first, by `PLAY_OBJECTS` among those with a candidate
+  (cubes 2, pan and rope 1, slot 0.5; Kei, 2026-12-02: more cube grasps, fewer slot pushes; with the kind first,
+  play_1 episode 5 moved only the white cube), then one of its candidates by `PLAY_WEIGHTS` (`rope_off_slot` x
+  `PLAY_UNSURE` 0.25 while the rope is only near the slot) (pick-and-place,
   cube into and out of the slot, slide 2; push, rope drag 1); slide is the pan's (`PLAY_SLIDE`; play_1 never used the
   pan: by the frame it had no push, and contacts took it from 10 to 7 mm), any direction that keeps it and what
   touches it EDGE_MM + 5 mm from the frame, so by the frame away from it; not asked of the filter at the draw, the

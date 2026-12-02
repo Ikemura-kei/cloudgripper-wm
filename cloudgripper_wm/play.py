@@ -154,6 +154,7 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
             if hard:
                 return stop("scene not fit after a reset: " + "; ".join(hard))
         rec.start(ep)
+        prim.failed = set()  # what failed is drawn first again only in the next episode (PLAY_RESTORE)
         k = int(rng.integers(EPISODE_PRIMITIVES[0], EPISODE_PRIMITIVES[1] + 1))
         log("episode", episode=ep, primitives=k)
         done = 0
@@ -165,6 +166,8 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
             name, args = pick
             prim.surprise = None
             ok = getattr(prim, name)(*args)
+            if not ok:
+                prim.failed.add((name, "rope" if name.startswith("rope") else args[0]))
             log("primitive", episode=ep, name=name, args=args, ok=ok, steps=rec.n, surprise=prim.surprise)
             done += 1
             if prim.surprise:

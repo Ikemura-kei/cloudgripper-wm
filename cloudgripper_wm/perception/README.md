@@ -143,6 +143,12 @@ the pan is good to about half a cube and its angle is not estimated; it is not a
   one that sees at least `NOTCH_SEEN_FRAC` (0.6) of a whole cube; one that sees less keeps it in the notch however
   many come (play_1 episode 15, 2026-11-30: the park passed over the slot with most of the cube hidden, it read as
   lying on the slot, 26 mm, above the tips at the top height minus `CLEAR_MM`, and the filter held the arm there).
+- A cube seen from above only is "stacked" on the object its top-view outline touches most, except that one inside
+  the slot's outline (`IN_NOTCH_FRAC`) is in the slot (play_2 episode 3, 2026-12-02: a cube in the notch, the pan right
+  in front of the slot in the top view, read as on the pan).
+- The rope's `over` is "slot" when its top-view mask lies over the slot (the test below). The top camera looks at an
+  angle, so it also fires for a rope lying along the slot's front (play_2 episodes 0, 7-9). Play uses it as a weight
+  only (`rope_off_slot`).
 - A cube seen in neither view, with nothing before to go by (a fresh start), is taken to be in the notch when the
   rope lies over the slot in the top view: its mask within `ROPE_OVER_SLOT_PX` (15 px) of the slot's convex outline
   covers a third of a cube's top-view area, and the slot is seen from below. Only in the notch is a cube low enough

@@ -319,7 +319,10 @@ def test_rope_twist(prim):
     assert [p for p in prim.sent if p[3] != 0]  # the twist's steps turn while the tips are down
     kinds = [prim.random_primitive(np.random.default_rng(s)) for s in range(30)]
     drags = [a for k, a in (c for c in kinds if c) if k == "rope_drag"]
-    assert drags and all(np.any(a[1]) for a in drags) and any(a[2] for a in drags)  # every play drag drags; some twist first
+    assert drags and all(np.any(a[1]) for a in drags)  # every play drag drags
+    prim.scene.clear(); prim.scene.update(rope=_rope((0.3, 0.45), 0.0, length_mm=60))  # alone: every pick a rope drag
+    twists = [prim.random_primitive(np.random.default_rng(s))[1][2] > 0 for s in range(40)]
+    assert 0.3 < np.mean(twists) < 0.7, np.mean(twists)  # half twist first (play_2: drawn with the frame check, 1 in 5)
 
 
 def test_slot_is_carried_across_its_width(prim):
@@ -420,7 +423,7 @@ def test_scene_check(prim):
 
 
 def test_random_primitive(prim):
-    """The object first, evenly among those with a candidate, then its kind by PLAY_WEIGHTS; targets keep clear of the
+    """The object first, by PLAY_OBJECTS among those with a candidate, then its kind by PLAY_WEIGHTS; targets keep clear of the
     frame."""
     rng = np.random.default_rng(0)
     prim.scene.update(cube_blue=_obj(0.4, 0.4, 15, 15), cube_white=_obj(0.5, 0.6, 15, 15), slot=_obj(0.6, 0.4, 15, 16, 25.5),
@@ -428,10 +431,11 @@ def test_random_primitive(prim):
     assert prim.goto("test: a step", x=0.4)  # the fixture wants at least one step sent
     picks = [prim.random_primitive(rng) for _ in range(150)]
     kinds = {k: sum(p[0] == k for p in picks) for k in PLAY_WEIGHTS}
-    # five objects, each about a fifth; for a cube, pick-and-place or into the slot (2) before a push (1)
+    # for a cube, pick-and-place or into the slot (2) before a push (1)
     objs = collections.Counter("rope" if k.startswith("rope") else a[0] for k, a in picks)
-    # (8 %: a fifth is 30 of 150, sd 4.9; with this seed the blue cube drew 15, other seeds 25 and 34)
-    assert set(objs) == {"cube_blue", "cube_white", "slot", "pan", "rope"} and min(objs.values()) > 0.08 * len(picks), objs
+    # by PLAY_OBJECTS (Kei, 2026-12-02): the cubes 4 of 6.5 (62 %), the slot 0.5 (8 %)
+    assert set(objs) == {"cube_blue", "cube_white", "slot", "pan", "rope"} and objs["cube_blue"] + objs["cube_white"] > 0.45 * len(picks) \
+        and objs["slot"] < 0.15 * len(picks), objs
     cube = collections.Counter(k for k, a in picks if a[0] in ("cube_blue", "cube_white"))
     assert kinds["cube_out_of_slot"] == 0 and cube["cube_into_slot"] + cube["pick_place"] > 2 * cube["push"] and kinds["pick_place"] > 0
     x0, y0, x1, y1 = cf.GLASS
@@ -613,19 +617,28 @@ def test_rope_onto_and_off_the_slot(prim):
 
 def test_play_draws_the_new_primitives(prim):
     """cube_onto_pan while nothing is on the pan, cube_off_pan once a cube is; rope_onto_slot while the rope lies near
-    the slot without touching it, rope_off_slot whenever it is near (from below a rope over the slot is hidden there)."""
+    the slot without touching it, rope_off_slot whenever it is near, but rarely unless the top view puts it over the
+    slot (Kei, 2026-12-02). A cube on the pan or the rope over the slot: taken off first, most of the time; not again
+    in an episode where that failed."""
     rng = np.random.default_rng(1)
     prim.scene.update(cube_blue=_obj(0.3, 0.42, 10, 10), slot=_obj(0.6, 0.35, 15, 16, 25.5), pan=_pan(0.45, 0.62),
                       rope=_rope((0.15, 0.2), 0.0, length_mm=70))
     assert prim.goto("test: a step", x=0.4)  # the fixture wants at least one step sent
     kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
-    assert kinds["cube_onto_pan"] and kinds["rope_onto_slot"] and kinds["rope_off_slot"] and not kinds["cube_off_pan"], kinds
+    assert kinds["cube_onto_pan"] and kinds["rope_onto_slot"] and not kinds["cube_off_pan"], kinds
+    assert kinds["rope_off_slot"] < kinds["rope_onto_slot"], kinds  # near the slot, not over it: PLAY_UNSURE
     disc = _pan_handle(prim.scene["pan"].footprint_xy)[0]
     prim.scene["cube_blue"] = SimpleNamespace(status="stacked", on="pan", height_mm=10, footprint_xy=None, inferred_xy=tuple(disc), in_notch=False)
     prim.scene["rope"] = _rope((0.15, 0.35), 0.0, length_mm=(0.6 - 0.15) / cf.MM - 7.5 - 3)
+    prim.scene["rope"].over = "slot"
     kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
     assert kinds["cube_off_pan"] and kinds["rope_off_slot"] and not kinds["cube_onto_pan"] and not kinds["rope_onto_slot"], kinds
+    assert kinds["cube_off_pan"] + kinds["rope_off_slot"] > 0.6 * 80, kinds  # PLAY_RESTORE, and the rest of the time too
+    prim.failed = {("cube_off_pan", "cube_blue"), ("rope_off_slot", "rope")}
+    kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
+    assert not kinds["cube_off_pan"] and not kinds["rope_off_slot"], kinds  # not again in this episode
     # a cube seated in the notch: the rope is not put over it (prim_39: it hid the cube from both views)
+    prim.failed = set()
     prim.scene["cube_blue"] = SimpleNamespace(status="stacked", on="slot", height_mm=10, footprint_xy=None, inferred_xy=(0.6, 0.35), in_notch=True)
     prim.scene["rope"] = _rope((0.15, 0.2), 0.0, length_mm=70)
     kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))

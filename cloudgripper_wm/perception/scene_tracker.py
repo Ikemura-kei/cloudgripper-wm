@@ -115,6 +115,7 @@ class ObjectState:
     doubt: bool = False  # kept in the slot's notch against this picture; a second such picture is believed
     in_notch: bool = False  # stacked on the slot and, in the top view, inside the slot's outline: in its notch
     notch_share: float = 0.0  # stacked on the slot: the share of its top-view mask inside the slot's outline
+    over: str | None = None  # the rope: "slot" when it lies over the slot in the top view (ROPE_OVER_SLOT_PX)
     mask_base: np.ndarray | None = None  # bool (480, 640), None if never prompted in this view
     mask_top: np.ndarray | None = None  # bool (720, 1280)
 
@@ -547,6 +548,20 @@ class SceneTracker:
         return np.stack([x, y], 1)
 
     # ------------------------------------------------------------------ bookkeeping every step
+    def _notch_share(self, name: str, top_seen: dict) -> float:
+        """The share of `name`'s top-view mask inside the slot's convex outline (in the notch, or only touching the slot
+        from the side?). The slot's mask is cut to one piece: seen along its notch, the front wall can split it from the
+        back wall (2026-11-26). Its red near the mask counts too, so the outline spans both walls."""
+        k = 2 * int(max(NOTCH_RED_REACH_PX, NOTCH_REACH_CUBES * np.sqrt(top_seen[name].sum()))) + 1
+        near = cv2.dilate(top_seen["slot"].astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
+        red = np.zeros(near.shape, bool)
+        for lo, hi in COLOUR["slot"]["top"]:
+            red |= cv2.inRange(self._top_hsv, lo, hi).astype(bool)
+        slot_px = top_seen["slot"] | (red & near)
+        hull = cv2.fillConvexPoly(np.zeros(slot_px.shape, np.uint8), cv2.convexHull(np.argwhere(slot_px)[:, ::-1]), 1)
+        inside = (top_seen[name] & cv2.dilate(hull, np.ones((7, 7), np.uint8)).astype(bool)).sum()
+        return float(inside / top_seen[name].sum())
+
     def _update(self) -> dict[str, ObjectState]:
         rt = self.top.masks.get("rope")
         if rt is not None and rt.any() and self._top_sat is not None:
@@ -618,6 +633,10 @@ class SceneTracker:
                 near = cv2.dilate(top_seen[name].astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
                 under = {o: (near & m).sum() for o, m in top_seen.items() if o not in (name, "rope")}
                 s.on = max(under, key=under.get) if under and max(under.values()) > 0 else None
+                share = self._notch_share(name, top_seen) if name.startswith("cube") and under.get("slot", 0) > 0 else 0.0
+                if share >= IN_NOTCH_FRAC:  # inside the slot's outline: in its notch, though more of what is around it
+                    s.on = "slot"  # touched the pan in front (play_2 episode 3, 2026-12-02: read as on the pan, and
+                    # cube_off_pan was drawn for a cube in the notch)
                 s.status = "stacked" if s.on else "off_glass"
                 # ponytail: the homography is fitted on objects lying on the glass, so a raised cube lands off.
                 # For a stacked cube, take its offset from the object under it in the top view and apply it to that
@@ -631,17 +650,7 @@ class SceneTracker:
                     s.inferred_px, s.inferred_angle_deg = (cx, cy), ang % 90
                     # in the notch, or only touching the slot from the side? In the top view a cube in the notch lies
                     # inside the slot's convex outline; one leaning against the slot mostly outside it
-                    # The slot's mask is cut to one piece: seen along its notch, the front wall can split it from the
-                    # back wall (2026-11-26). Its red near the mask counts too, so the outline spans both walls.
-                    k = 2 * int(max(NOTCH_RED_REACH_PX, NOTCH_REACH_CUBES * np.sqrt(top_seen[name].sum()))) + 1
-                    near = cv2.dilate(top_seen["slot"].astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
-                    red = np.zeros(near.shape, bool)
-                    for lo, hi in COLOUR["slot"]["top"]:
-                        red |= cv2.inRange(self._top_hsv, lo, hi).astype(bool)
-                    slot_px = top_seen["slot"] | (red & near)
-                    hull = cv2.fillConvexPoly(np.zeros(slot_px.shape, np.uint8), cv2.convexHull(np.argwhere(slot_px)[:, ::-1]), 1)
-                    inside = (top_seen[name] & cv2.dilate(hull, np.ones((7, 7), np.uint8)).astype(bool)).sum()
-                    s.notch_share = float(inside / top_seen[name].sum())
+                    s.notch_share = share
                     s.in_notch = s.notch_share >= IN_NOTCH_FRAC
                 elif mo is not None and mo.any():
                     p = b[0] - b[1] + np.argwhere(mo)[:, ::-1].mean(0)
@@ -658,6 +667,8 @@ class SceneTracker:
                 # put onto the slot lay along the notch over the blue cube; from a fresh start the cube was
                 # "unaccounted" and every move was blocked). With a moment before to go by, notch_hidden keeps it
                 in_the_notch()
+            if name == "rope" and rope_over_slot:
+                s.over = "slot"
             clear = name in top_seen and top_seen[name].sum() >= NOTCH_SEEN_FRAC * AREA_PX["cube"][1]
             if was_in_notch and name in top_seen and not (s.status == "stacked" and s.on == "slot" and s.in_notch) and (not clear or not prev.doubt):
                 # one picture says it left the notch and nothing sees it on the glass: kept for this picture (play_1

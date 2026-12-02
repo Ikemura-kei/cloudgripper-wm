@@ -114,6 +114,14 @@ PAN_PUSH_TIP_MM = 10.0  # pushing a cube off the pan: tips this far up, 3 mm abo
 OFF_PAN_MM = 3.0  # ... until the cube's near face is this far past the pan's outline
 ROPE_REACH_MM = 40.0  # play offers rope_off_slot while the rope comes this close to the slot (outline to outline; the glass is 112 mm across)
 ROPE_OFF_MM = 30.0  # rope off the slot: carried this far away from the slot, raised (Kei: raise and drag)
+PLAY_OBJECTS = dict(cube_blue=2, cube_white=2, slot=0.5, pan=1, rope=1)  # play: the object is drawn by these weights
+                   # among those with a candidate (Kei, 2026-12-02: grasping cubes more often; play_2 episodes 0-7 drew 4
+                   # cube grasps against 23 pushes and slides. The slot's one play primitive is a push: 11 of ~40)
+PLAY_RESTORE = 0.6  # play: when a cube is in the notch or on the pan, or the rope over the slot, the primitive that takes
+                    # it off is drawn first this often (Kei, 2026-12-02: play_2's white cube stayed in the slot for 9
+                    # episodes); one that failed is not drawn again in that episode (`failed`)
+PLAY_UNSURE = 0.25  # play: rope_off_slot's weight when the top view does not put the rope over the slot (only near it;
+                    # Kei, 2026-12-02: drawn 11 times in 8 episodes)
 PLAY_SLIDE = ("pan",)  # play slide (clamped where it lies, moved along the glass): the pan, the one object not carried (Kei,
                        # 2026-11-27: play_1 never used it; by the frame it has no push, and contacts took it 10 -> 7 mm)
 PLAY_CARRY = ("cube_blue", "cube_white")  # play pick_place: cubes only until the slot and pan grasps have run supervised
@@ -254,6 +262,7 @@ class Primitives:
         self.surprise: str | None = None  # set when the cameras contradict the plan (not lifted, dropped, closed on
                                           # nothing): the collection runs a self-check next; the caller clears it
         self._done: list | None = None  # reset: (move, ok) done in this reset (`_skip`)
+        self.failed: set = set()  # play: (primitive, object) that failed in this episode (`collect` clears it)
         self.rng = None  # play sets it: varied step sizes and merged moves (STEP_SCALE); None: equal steps, one axis group a move
 
     # ------------------------------------------------------------------ moves
@@ -670,8 +679,7 @@ class Primitives:
                 cand["pick_place"].append((n, tuple(float(v) for v in spot)))
         if on("slot") and not notch:
             cand["cube_into_slot"] += [(n,) for n in cubes if on(n)]
-        cand["cube_out_of_slot"] += [(n, "push") for n in notch]
-        cand["cube_out_of_slot"] = [c for c in cand["cube_out_of_slot"] if not isinstance(self._notch_push(c[0]), str)]
+        cand["cube_out_of_slot"] += [(n, "push") for n in notch if self._notch_push_fits(n)]
         def chain(n):  # n and the rigid objects touching it, and so on: a push may move them all (play_1 episode 8: a
             out = [n]  # slot push took the pan along to 9 mm from the frame, and the scene check stopped the collection)
             for m in out:
@@ -708,22 +716,33 @@ class Primitives:
             if gap > cf.CONTACT_MM + 1 and not notch and not isinstance(self._onto_slot_spot(end), list):  # into an empty
                 cand["rope_onto_slot"].append((end,))  # notch: over a seated cube the rope hides it (prim_39)
         if on("rope") and (not isinstance(spot, list) or self._rope_room(spot, end)):  # a spot fits, or a push makes one
-            for _ in range(8):  # drawn until the rope ends clear of the frame (spot unknown yet: rope_drag checks)
-                drag = unit(rng.uniform(0, 2 * np.pi)) * rng.uniform(*PLAY_DRAG_MM) * cf.MM
-                twist = float(rng.uniform(*PLAY_TWIST)) if rng.integers(2) else 0.0  # a drag, or a twist and then the drag
-                if isinstance(spot, list) or self._rope_off_frame(spot[0], drag, _twisted(spot[1], twist) - spot[1]):  # holding it
-                    cand["rope_drag"].append((end, tuple(float(v) for v in drag), twist))  # (Kei, 2026-12-02: a twist alone springs back)
+            # a drag, or a twist and then the drag holding it (Kei, 2026-12-02: a twist alone springs back), half and
+            # half: which first, then drawn until the rope ends clear of the frame (spot unknown yet: rope_drag
+            # checks). Drawn together, the frame check took mostly plain drags (play_2: 1 twist in 5)
+            for twisting in ((True, False) if rng.integers(2) else (False,)):
+                draws = [(unit(rng.uniform(0, 2 * np.pi)) * rng.uniform(*PLAY_DRAG_MM) * cf.MM,
+                          float(rng.uniform(*PLAY_TWIST)) if twisting else 0.0) for _ in range(8)]
+                fits = [(d, tw) for d, tw in draws if isinstance(spot, list) or self._rope_off_frame(spot[0], d, _twisted(spot[1], tw) - spot[1])]
+                if fits:
+                    cand["rope_drag"].append((end, tuple(float(v) for v in fits[0][0]), fits[0][1]))
                     break
-        # the object first, evenly among those with a candidate, then one of its candidates by PLAY_WEIGHTS (Kei,
+        # a cube in the notch or on the pan, the rope over the slot: taken off first, PLAY_RESTORE of the time. Else the
+        # object first, by PLAY_OBJECTS among those with a candidate, then one of its candidates by PLAY_WEIGHTS (Kei,
         # 2026-11-27: with the kind first, play_1 episode 5 moved only the white cube, the one carried object)
-        pool = [(k, a) for k in PLAY_WEIGHTS for a in cand[k]]
+        obj = lambda k, a: "rope" if k.startswith("rope") else a[0]
+        undo = ("cube_out_of_slot", "cube_off_pan", "rope_off_slot")
+        pool = [(k, a) for k in PLAY_WEIGHTS for a in cand[k] if not (k in undo and (k, obj(k, a)) in self.failed)]
         if not pool:
             return None
-        obj = lambda k, a: "rope" if k.startswith("rope") else a[0]
+        over = getattr(st.get("rope"), "over", None) == "slot"
+        restore = [(k, a) for k, a in pool if k in undo[:2] or (k == "rope_off_slot" and over)]
+        if restore and rng.random() < PLAY_RESTORE:
+            return restore[rng.integers(len(restore))]
         objs = sorted({obj(k, a) for k, a in pool})
-        o = objs[rng.integers(len(objs))]
+        w = np.array([PLAY_OBJECTS.get(o, 1) for o in objs], float)
+        o = objs[rng.choice(len(objs), p=w / w.sum())]
         mine = [(k, a) for k, a in pool if obj(k, a) == o]
-        w = np.array([PLAY_WEIGHTS[k] for k, _ in mine], float)
+        w = np.array([PLAY_WEIGHTS[k] * (PLAY_UNSURE if k == "rope_off_slot" and not over else 1.0) for k, _ in mine], float)
         return mine[rng.choice(len(mine), p=w / w.sum())]
 
     def _grasp_spots(self, name: str, s, lift: bool = True, along_mm: float | None = None) -> list:
@@ -894,6 +913,11 @@ class Primitives:
             and self._still_held(f"{cube} into slot") \
             and self._run(f"{cube} into slot", [("down", dict(z=z_for_tip(slot.height_mm + SLOT_DROP_MM)))]) \
             and self._let_go(f"{cube} into slot") and self.goto(f"{cube} into slot: up", z=1.0)
+
+    def _notch_push_fits(self, cube: str) -> bool:
+        """The notch push fits now, or only neighbours are in its tips' way (`cube_out_of_slot` moves them first)."""
+        ways = []
+        return not isinstance(self._notch_push(cube, ways), str) or any(_blockers(r, cube) and "slot" not in r for _, r, _ in ways)
 
     def _notch_push(self, cube: str, ways: list | None = None):
         """(start pose, end pose, rot, z) for pushing `cube` out of the slot's notch with one open tip, or why not.
