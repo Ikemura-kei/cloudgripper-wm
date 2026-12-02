@@ -47,6 +47,10 @@ On cell 20 (`self.colour_prompts`) every object is prompted by its colour, in ea
    is larger than the object can be; rigid masks first lose thin tails (7x7 opening), such as a wire of the same
    colour behind the object.
 4. **Fallback.** What colour did not find goes through the shape steps below (promptless pass, homography boxes).
+5. **From above.** An object still not found below that the top view tracks gets a point prompt where the lower half
+   of its top-view mask projects to (inverse homography). prim_47 (2026-12-02): the white cube on the glass over the
+   gantry rail was one grey colour region with the rail, of no cube's size; prompted from above, SAM 2 cut out the cube
+   alone (1451 px).
 
 A cube's colour region and its mask in the base view must also be one solid square of a cube's size (`cube_like`):
 on a second layout (2026-11-25) the white cube lay against the gantry rail, its own colour region failed, and a grey
