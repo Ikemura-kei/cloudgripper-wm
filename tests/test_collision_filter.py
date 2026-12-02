@@ -179,3 +179,12 @@ def test_cell20_rotation_lag():
     finally:
         for k, val in keep.items():
             setattr(cf, k, val)
+
+
+def test_soft_objects_do_not_stop_lowering():
+    """The rope (8 mm, soft): the tips may come down onto it when the caller says so (Kei, 2026-12-02); pushing it
+    sideways is checked as always."""
+    rope = dict(rope=_obj(0.5 + cf.sep_mm(1.0) / 2 * MM, 0.5, 8, 8))  # under one tip
+    over, down = _pose(0.5, 0.5, z=1.0), _pose(0.5, 0.5, z=0.1)
+    assert "lowering onto rope" in cf.check(over, down, rope).reason
+    assert cf.check(over, down, rope, soft=("rope",)).allowed

@@ -379,12 +379,16 @@ def test_cube_out_of_slot(prim, way):
     assert not prim.cube_out_of_slot("cube_blue", way) and len(prim.log) == n
 
 
-def test_cube_pushed_out_after_moving_the_slot(prim):
+def test_cube_pushed_out_after_moving_the_slot(prim, monkeypatch):
+    import cloudgripper_wm.primitives as P
     x0 = cf.GLASS[0]
     notch = lambda x: dict(slot=_obj(x, 0.5, 15, 16, 25.5),  # long along y: the notch runs along x, towards the frame
                            cube_blue=SimpleNamespace(status="stacked", on="slot", height_mm=10, footprint_xy=None, inferred_xy=(x, 0.5), in_notch=True))
     prim.scene.update(notch(x0 + 20 * cf.MM))
-    assert isinstance(prim._notch_push("cube_blue"), str)  # the tip would come down over the frame to enter the notch
+    plan = prim._notch_push("cube_blue")  # the tip comes down over the frame, a bit above it (Kei, 2026-12-02) ...
+    assert not isinstance(plan, str) and plan[3] > P.NOTCH_PUSH_Z
+    monkeypatch.setattr(P, "NOTCH_PUSH_ZS", (P.NOTCH_PUSH_Z,))  # ... at the usual height it would come down onto it
+    assert isinstance(prim._notch_push("cube_blue"), str)
     looks = iter([notch(0.4), dict(cube_blue=_obj(0.45, 0.5, 10, 10))])  # after the carry; after the push
     prim.env._tracker.refresh = lambda b, t: (prim.scene.update(next(looks)), prim.scene)[1]
     n, slot_room = len(prim.log), prim._slot_room
@@ -791,14 +795,19 @@ def test_rope_moves_end_not_far_onto_the_frame(prim):
     assert drags  # still drawn
 
 
-def test_slot_pushed_out_of_a_boxed_corner(prim):
+def test_boxed_slot_cube_pushed_over_the_pan(prim, monkeypatch):
     """prim_44 (2026-12-02): the white cube in the notch, the pan against the slot, the rope along its other side: no
-    notch push at either end, no clamp of the slot. Kei: push the slot first, the tips may come down onto the rope
-    rather than a hand moving things. The slot goes 25 mm into free glass, its push line beside its centre (the pan);
-    then the notch push fits."""
+    notch push at NOTCH_PUSH_Z at either end, no clamp of the slot. Kei: from the other side, a bit above the pan's
+    height the tip still meets the cube: the push comes down higher, over the pan."""
+    import cloudgripper_wm.primitives as P
     rr = _follow(prim)
     prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim44_slot_boxed.npz"))
+    plan = prim._notch_push("cube_white")
+    assert not isinstance(plan, str) and plan[3] > P.NOTCH_PUSH_Z
+    # without the higher pushes (Kei: push the slot first, the tips may come down onto the rope rather than a hand
+    # moving things): the slot goes into free glass, its push line beside its centre (the pan); then the push fits
+    monkeypatch.setattr(P, "NOTCH_PUSH_ZS", (P.NOTCH_PUSH_Z,))
     assert isinstance(prim._notch_push("cube_white"), str)
-    x0 = prim.scene["slot"].xy[0]
-    assert prim._slot_room("cube_white") and prim.scene["slot"].xy[0] > x0 + 20 * cf.MM
+    xy = np.array(prim.scene["slot"].xy)
+    assert prim._slot_room("cube_white") and np.linalg.norm(prim.scene["slot"].xy - xy) > 10 * cf.MM
     assert not isinstance(prim._notch_push("cube_white"), str)

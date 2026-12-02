@@ -52,6 +52,7 @@ class FilteredCloudGripperWrapper(gym.Wrapper):
             tracker = SceneTracker(self._name)
         self._tracker, self._log_path = tracker, log_path
         self.states: dict | None = None
+        self.soft: tuple = ()  # objects the tips may come down onto (collision_filter.check), set by a primitive
         self.held: list[str] = []  # objects in the grasp, from the filter's verdicts
         self.n_steps = self.n_blocked = 0
         self.last_requested = self.last_action = None  # the last step's action as asked and as executed (zero if blocked)
@@ -106,7 +107,7 @@ class FilteredCloudGripperWrapper(gym.Wrapper):
         if u._restrict_xy:
             candidate[0], candidate[1] = np.clip(candidate[0], *u._x_range), np.clip(candidate[1], *u._y_range)
         candidate[4] = np.clip(candidate[4], *u._gripper_range)
-        verdict = collision_filter.check(current, candidate, self.states, self.held)
+        verdict = collision_filter.check(current, candidate, self.states, self.held, self.soft)
         self.n_steps += 1
         self.last_requested, self.last_verdict = action.copy(), verdict.reason
         if not verdict.allowed:

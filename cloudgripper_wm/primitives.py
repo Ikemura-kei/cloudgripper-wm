@@ -93,6 +93,10 @@ SLOT_TOP_MM, SLOT_FLOOR_MM = 16.0, 5.0  # Slot.stl (stored upside down): walls' 
 # off instead of sliding. 0.21: halfway to 0.27, which passed over the cube.
 # ponytail: one guess between two results; 0.18 if 0.21 passes over the cube, 0.24 if it still slides
 NOTCH_PUSH_Z = 0.21
+# ... and higher when the tip cannot come down at NOTCH_PUSH_Z beside the slot (Kei, 2026-12-02: over the frame or the
+# pan, a bit above their height, it still meets the cube): by the height table 7.6 and 9.1 mm, over the frame (6.25)
+# and the pan (7) with CLEAR_MM; the cube's top is 15. ponytail: table heights; the open tip sits 2-3 mm higher
+NOTCH_PUSH_ZS = (NOTCH_PUSH_Z, 0.27, 0.33)
 NOTCH_PUSH_PAST_MM = 8.0   # the push ends with the cube's back face this far past the slot's side (2 mm left it on
                            # the edge, prim_20)
 NOTCH_ROOM_ROUNDS = 2  # cube out of the slot by pushing: objects moved out of the tips' way first, one a round
@@ -443,8 +447,8 @@ class Primitives:
             if not why and n != name and not (onto_rope and n == "rope") and getattr(s, "footprint_xy", None) is not None and s.height_mm > tip - cf.CLEAR_MM:
                 g = min(_gap_mm(f, s.footprint_xy) for f in cf.finger_polys(down))
                 why = f"the tips would come down {g:.1f} mm from {n} (needs {PUSH_CLEAR_MM:.0f})" if g < PUSH_CLEAR_MM else ""
-        for a, b, held in ((over, down, ["rope"] if onto_rope else []), (down, [*self._cmd(end, rot).values(), z, rot, self.closed], [])):
-            v = cf.check(a, b, self.env.states, held) if not why else None
+        for a, b, soft in ((over, down, ("rope",) if onto_rope else ()), (down, [*self._cmd(end, rot).values(), z, rot, self.closed], ())):
+            v = cf.check(a, b, self.env.states, soft=soft) if not why else None
             why = why or ("" if v.allowed else v.reason)
         if why and say:
             print(f"push {name}: {why}, not tried", flush=True)
@@ -459,14 +463,14 @@ class Primitives:
         if plan is None or not self._push_fits(name, plan, say=True, onto_rope=onto_rope):
             return False
         rot, start, end, tip = plan
-        label, held = f"push {name}", list(self.env.held)
+        label = f"push {name}"
         if not self._run(label, [("up", dict(z=1.0)), ("close", dict(grip=self.closed)), ("turn", dict(rot=rot)), ("behind it", self._cmd(start, rot))]):
             return False
-        self.env.held = held + (["rope"] if onto_rope else [])  # the filter lets the tips down onto it
+        self.env.soft = ("rope",) if onto_rope else ()  # the filter lets the tips down onto it
         try:
             ok = self._run(label, [("down", dict(z=z_for_tip(tip)))])
         finally:
-            self.env.held = held
+            self.env.soft = ()
         return ok and self._run(label, [("push", self._cmd(end, rot)), ("up", dict(z=1.0))])
 
     def _fingers(self, c, th: float, grip: float) -> list:
@@ -983,21 +987,21 @@ class Primitives:
         d0 = notch if np.dot(np.subtract(CENTRE, c), notch) >= 0 else -notch  # out of the end facing the glass centre first
         rot = cf.rot_for(a)  # tip axis along the slot's length: each tip is 5 mm across the notch
         half = cf.FINGER_MM[1] / 2  # a tip reaches this far along the push
-        z = NOTCH_PUSH_Z
         (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
         reason = ""
         # the other tip beside one end of the slot or the other, out of either open end: the first the filter allows
-        # (prim_43: from the centre's side the other tip would have come down on the pan either way)
-        for d, side in ((d0, 1), (d0, -1), (-d0, 1), (-d0, -1)):
+        # (prim_43: from the centre's side the other tip would have come down on the pan either way); higher only if
+        # none fits at NOTCH_PUSH_Z
+        for z, d, side in [(z, d, side) for z in NOTCH_PUSH_ZS for d, side in ((d0, 1), (d0, -1), (-d0, 1), (-d0, -1))]:
             mid = along * side * cf.sep_mm(self.open) / 2 * mm  # tips' midpoint from the tip in the notch
             start, end = c - d * (7.5 + half + NOTCH_PUSH_GAP_MM) * mm + mid, c + d * (7.5 + NOTCH_PUSH_PAST_MM - half) * mm + mid  # cube's back face this far out
             p0 = [*self._cmd(start, rot).values(), 1.0, rot, self.open]
             p1, p2 = [*p0[:2], z, rot, self.open], [*self._cmd(end, rot).values(), z, rot, self.open]
-            v = cf.check(p0, p1, self.env.states)
+            v = cf.check(p0, p1, self.env.states, soft=("rope",))  # the soft rope does not stop the tip coming down (Kei, prim_45)
             v = cf.check(p1, p2, self.env.states) if v.allowed else v
             if v.allowed and all(ax <= q[0] <= bx and ay <= q[1] <= by for q in (p0, p2)):
                 return p0, p2, rot, z
-            if not v.allowed and ways is not None:
+            if not v.allowed and ways is not None and z == NOTCH_PUSH_Z:
                 ways.append((v.fingers, v.reason, cf.LOWER_MM + UNBLOCK_MARGIN_MM))
             reason = v.reason if not v.allowed else "outside the arm's range"
         return f"no room for the tips ({reason})"
@@ -1053,11 +1057,13 @@ class Primitives:
                 # from here the tip acts on the cube: the filter takes it as held, as in cube_off_pan (the plan was
                 # checked from the park, where nothing hides it). prim_38: with the arm low beside the slot the top
                 # view read the cube out of the notch, the slot counted 10 mm larger, and the last step down was refused
-                self.env.held = [cube]
-                try:
-                    ok = self.goto(f"{name}: down", z=z) and self.goto(f"{name}: push", x=p2[0], y=p2[1])
+                self.env.held, self.env.soft = [cube], ("rope",)  # ... and the tip may come down onto the soft rope (Kei,
+                try:                                            # 2026-12-02, prim_45: the table puts the tip at 6 mm, the rope is 8)
+                    ok = self.goto(f"{name}: down", z=z)
+                    self.env.soft = ()  # the push itself: the rope as always (not against the frame)
+                    ok = ok and self.goto(f"{name}: push", x=p2[0], y=p2[1])
                 finally:
-                    self.env.held = []
+                    self.env.held, self.env.soft = [], ()
                 if not ok:
                     self._give_up(name)
                 ok = ok and self.goto(f"{name}: up", z=1.0)

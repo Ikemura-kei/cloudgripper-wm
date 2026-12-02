@@ -250,12 +250,13 @@ def _hull(a, b) -> np.ndarray:
     return cv2.convexHull(np.float32(np.vstack([a, b]))).reshape(-1, 2)
 
 
-def check(pose0, pose1, states, held=()) -> Verdict:
+def check(pose0, pose1, states, held=(), soft=()) -> Verdict:
     """May the arm go from pose0 to pose1? `states` is SceneTracker's {name: ObjectState}.
 
     `held`: the objects in the grasp, which are no obstacle to lowering or to letting go. The caller keeps them:
     pass the previous sent move's `verdict.held` (a closing move adds what it clamps, an opening move empties it).
     Without it a grasped object can be carried but not put down again.
+    `soft`: objects the tips may come down onto (the rope, Kei 2026-12-02); they are pushed and jam as any other.
 
     The move is taken as the env sends it: x, y first, then z, then rotation, then the gripper.
     """
@@ -283,13 +284,13 @@ def check(pose0, pose1, states, held=()) -> Verdict:
     tip0, tip1 = tip_mm(pose0[2]), tip_mm(pose1[2])
     under = _grow(_raster(finger_polys(end)), LOWER_MM)
     if tip1 < tip0:
-        hit = [n for n, m in masks.items() if n not in held and tops[n] > tip1 - CLEAR_MM and (m & under).any()]
+        hit = [n for n, m in masks.items() if n not in held and n not in soft and tops[n] > tip1 - CLEAR_MM and (m & under).any()]
         if FRAME_MM > tip1 - CLEAR_MM and (_FRAME & under).any():
             hit.append("the frame")
         if held:  # what is held fills the space between the tips, its bottom HELD_BELOW_MM below theirs
             between = _grow(_raster([_hull(*finger_polys(end))]), LOWER_MM)
             bottom = tip1 - HELD_BELOW_MM
-            hit += [n for n, m in masks.items() if n not in hit and tops[n] > bottom - CLEAR_MM and (m & between).any()]
+            hit += [n for n, m in masks.items() if n not in hit and n not in soft and tops[n] > bottom - CLEAR_MM and (m & between).any()]
             if "the frame" not in hit and FRAME_MM > bottom - CLEAR_MM and (_FRAME & between).any():
                 hit.append("the frame")
         if hit:
