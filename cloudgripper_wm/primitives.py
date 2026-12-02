@@ -339,7 +339,7 @@ class Primitives:
 
     def _cmd(self, tips_xy, rot: float) -> dict:
         """The commanded x, y that puts the tips' midpoint at tips_xy with the gripper at `rot` (0 to 1)."""
-        th = rot * np.pi
+        th = cf.turned(rot)
         turn = np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]]) @ cf.TOOL_OFFSET_TURNING
         x, y = np.asarray(tips_xy, float) - cf.TOOL_OFFSET - turn
         return dict(x=float(x), y=float(y))
@@ -361,7 +361,7 @@ class Primitives:
         d = np.asarray(direction, float) / np.linalg.norm(direction)
         c, fp = np.array(s.xy), np.asarray(s.footprint_xy)
         back = float(((c - fp) @ d).max())  # how far the object reaches behind its centre
-        rot = ((np.arctan2(d[1], d[0]) + np.pi / 2) % np.pi) / np.pi
+        rot = cf.rot_for(np.arctan2(d[1], d[0]) + np.pi / 2)
         x0, y0, x1, y1 = cf.GLASS
         m = cf.CLEAR_MM * cf.MM
 
@@ -370,8 +370,11 @@ class Primitives:
             return x0 + m <= t[:, 0].min() and t[:, 0].max() <= x1 - m and y0 + m <= t[:, 1].min() and t[:, 1].max() <= y1 - m
 
         # the run-up is shortened when the frame is close behind the object (pan 17 mm from the frame, 2026-11-26)
+        # ... or when the arm cannot reach the full run-up over the frame (tips 3.8 mm behind the command at 90 deg)
+        (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
+        reach = lambda p: (q := self._cmd(p, rot)) and ax <= q["x"] <= bx and ay <= q["y"] <= by
         starts = [c - d * (back + (cf.FINGER_MM[1] / 2 + a) * cf.MM) for a in (APPROACH_MM, 6.0, 3.0)]
-        start = next((p for p in starts if inside(p)), starts[0])
+        start = next((p for p in starts if inside(p)), next((p for p in starts if reach(p)), starts[0]))
         end = c + d * (dist_mm * cf.MM - back - cf.FINGER_MM[1] / 2 * cf.MM)
         tip = PUSH_TIP_MM
         if not inside(start):  # the push starts over the frame
@@ -404,8 +407,7 @@ class Primitives:
                     print(f"push {name}: the rope is behind it and no room behind the rope: nothing done", flush=True)
                 return None
             tip = PUSH_TIP_MM
-        (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
-        if not all(ax <= q["x"] <= bx and ay <= q["y"] <= by for q in (self._cmd(start, rot), self._cmd(end, rot))):
+        if not (reach(start) and reach(end)):
             if say:
                 print(f"push {name}: the arm cannot reach behind it (outside its range): nothing done", flush=True)
             return None
@@ -452,12 +454,12 @@ class Primitives:
 
     def _fingers(self, c, th: float, grip: float) -> list:
         """The tips' outlines at the bottom, midpoint c, gripper axis th (rad), opened to grip."""
-        rot = (th % np.pi) / np.pi
+        rot = cf.rot_for(th)
         return cf.finger_polys([*self._cmd(c, rot).values(), 0.0, rot, grip])
 
     def _lower(self, c, th: float, grip: float):
         """The filter's verdict on going straight down to the glass at midpoint c, axis th, opened to grip."""
-        rot = (th % np.pi) / np.pi
+        rot = cf.rot_for(th)
         over = [*self._cmd(c, rot).values(), 1.0, rot, grip]
         return cf.check(over, [*over[:2], 0.0, rot, grip], self.env.states)
 
@@ -564,7 +566,7 @@ class Primitives:
             if not v.allowed:
                 blocked.append((self._fingers(c, th, grip), v.reason, cf.LOWER_MM + UNBLOCK_MARGIN_MM))
                 continue
-            rot = (th % np.pi) / np.pi
+            rot = cf.rot_for(th)
             down = [*self._cmd(c, rot).values(), 0.0, rot, self.closed]
             for d in map(turn, np.radians([0, 30, -30, 60, -60])):
                 if cf.check(down, [*self._cmd(np.asarray(c) + d * mm * cf.MM, rot).values(), 0.0, rot, self.closed], self.env.states, [name]).allowed:
@@ -795,7 +797,7 @@ class Primitives:
         # (another may put a tip on the rope or a neighbour). If none can, give up without moving.
         ways = []
         for c, th, grip in spots:
-            rot = (th % np.pi) / np.pi
+            rot = cf.rot_for(th)
             verdict = self._lower(c, th, grip)
             if verdict.allowed:
                 break
@@ -908,7 +910,7 @@ class Primitives:
         slot = self._on_glass("slot")
         if slot is None or not self.grasp(cube):
             return False
-        rot = ((_rect_angle(slot.footprint_xy)[0] + np.pi / 2) % np.pi) / np.pi
+        rot = cf.rot_for(_rect_angle(slot.footprint_xy)[0] + np.pi / 2)
         return self._run(f"{cube} into slot", [("turn", dict(rot=rot)), ("over the slot", self._cmd(slot.xy, rot))]) \
             and self._still_held(f"{cube} into slot") \
             and self._run(f"{cube} into slot", [("down", dict(z=z_for_tip(slot.height_mm + SLOT_DROP_MM)))]) \
@@ -928,7 +930,7 @@ class Primitives:
         c, a = np.array(slot.xy, float), _rect_angle(slot.footprint_xy)[0]
         along, notch, mm = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)]), cf.MM
         d = notch if np.dot(np.subtract(CENTRE, c), notch) >= 0 else -notch  # out of the end facing the glass centre
-        rot = (a % np.pi) / np.pi  # tip axis along the slot's length: each tip is 5 mm across the notch
+        rot = cf.rot_for(a)  # tip axis along the slot's length: each tip is 5 mm across the notch
         half = cf.FINGER_MM[1] / 2  # a tip reaches this far along the push
         z = NOTCH_PUSH_Z
         (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
@@ -1013,7 +1015,7 @@ class Primitives:
                     return False
             ok = self.place(spot)  # back at the carry's rotation: the tips are over the spot again
         elif way == "grasp":
-            rot = ((np.arctan2(notch[1], notch[0])) % np.pi) / np.pi  # tips at the notch's two open ends
+            rot = cf.rot_for(np.arctan2(notch[1], notch[0]))  # tips at the notch's two open ends
             ok = self._run(f"{cube} out of slot (grasp)", [("up", dict(z=1.0)), ("open", dict(grip=self.open)), ("turn", dict(rot=rot)),
                                                            ("over it", self._cmd(c, rot)), ("down", dict(z=z_for_tip(SLOT_FLOOR_MM + 2.5))),
                                                            ("close", dict(grip=self.closed)), ("lift", dict(z=1.0))])
@@ -1059,7 +1061,7 @@ class Primitives:
         z, reason = z_for_tip(PAN_PUSH_TIP_MM), "no direction"
         for d in dirs:
             back, front = float(((c - fp) @ d).max()), float(((fp - c) @ d).max())  # the pan behind and ahead of the cube
-            rot = ((np.arctan2(d[1], d[0]) + np.pi / 2) % np.pi) / np.pi
+            rot = cf.rot_for(np.arctan2(d[1], d[0]) + np.pi / 2)
             # down beside the pan, outside the filter's margin round a pan with a cube on it; the cube ends past the pan
             start = c - d * (back + (cf.STACK_GROW_MM + half_tip + cf.LOWER_MM + 1) * cf.MM)
             land = c + d * (front + (OFF_PAN_MM + half_cube) * cf.MM)
@@ -1130,7 +1132,7 @@ class Primitives:
         reasons = []
         for turn, grip in ROPE_GRASP_WAYS:
             for k, p, along in spots:
-                rot = ((along + np.pi / 2 + np.deg2rad(turn)) % np.pi) / np.pi
+                rot = cf.rot_for(along + np.pi / 2 + np.deg2rad(turn))
                 over = [*self._cmd(p, rot).values(), 1.0, rot, grip]
                 if not (ax <= over[0] <= bx and ay <= over[1] <= by):
                     reasons.append("outside the arm's range")
@@ -1241,7 +1243,7 @@ class Primitives:
 
     def _notch_rot(self, slot) -> float:
         """The gripper across the notch: the rope held across the tips runs along it."""
-        return (_rect_angle(slot.footprint_xy)[0] % np.pi) / np.pi
+        return cf.rot_for(_rect_angle(slot.footprint_xy)[0])
 
     def _onto_slot_spot(self, end: int):
         """`rope_onto_slot`'s grasp spot (`_rope_spot`, nearest the slot first), or the reasons there is none: one

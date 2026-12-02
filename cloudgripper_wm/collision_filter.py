@@ -93,16 +93,23 @@ CELL20 = dict(
     # ponytail: tip and finger body are the same yellow, so the inner edges may include body: the boxes may be up
     # to about 1 mm too deep along the axis and too wide across it, which is the cautious side
     FINGER_MM=(5.0, 10.5),
-    # Tips' midpoint minus the commanded x, y, read off the same pictures: (0.010, 0.022) open and (0.007, 0.010)
-    # closed at rotation 0; about (0.004, 0.007) open and (0.004, -0.001) closed at 90 deg. So a fixed part (the
-    # rotation axis is not at the commanded point) plus a part that turns with the gripper; these two fit the four
-    # readings within 0.8 mm. ponytail: the turning part also grows a little as the gripper opens; left out.
-    TOOL_OFFSET=(0.0125, 0.0075),
-    TOOL_OFFSET_TURNING=(-0.0044, 0.0085),
+    # Tips' midpoint minus the commanded x, y: a fixed part plus a part that turns with the gripper (the rotation
+    # axis is not at the commanded point), and the gripper's real angle (ROT_LAG_DEG). Fitted on play_2 (2026-12-02):
+    # both tips located in the base view at 193 low steps, rotations 0.1 to 1.0, with the camera's parallax for tips
+    # above the glass fitted along; the tips' error went from 3 to 6 mm (median, the 2026-11-25 values (0.0125, 0.0075)
+    # and (-0.0044, 0.0085), from four pictures at 0 and 90 deg) to 1.1 mm, p90 3.1 mm. The rest varies from step
+    # to step (servo and gears, Kei): plans still need margin. Refit: scripts/debug/fit_tips.py on a play session.
+    TOOL_OFFSET=(-0.0062, -0.0100),
+    TOOL_OFFSET_TURNING=(0.0110, 0.0207),
+    # Real angle minus commanded (deg) against the rotation command: none up to 0.5 (90 deg), then the gripper stops
+    # about 9 deg short (play_2: -5 to -12 deg, medians per tenth from 0.55 to 1.0; the notch pushes of episodes 4 and 9, at 0.86
+    # and 0.9, put the tip beside the notch). rot_for() commands past it.
+    ROT_LAG_DEG=((0.5, 0.0), (0.56, -9.0)),
     # Kei's ruler, gripper closed at 0.1: the tips all but reach the glass.
     Z_TO_TIP_MM=((0.0, 0.6), (0.5, 13.5), (1.0, 27.0)),
 )
 TOOL_OFFSET_TURNING = (0.0, 0.0)  # cell 23: not measured
+ROT_LAG_DEG = ((0.0, 0.0),)  # cell 23: not measured
 GRIP_TO_SEP_MM = None  # cell 23: the gripper does not move, FINGER_SEP_MM holds
 
 
@@ -131,9 +138,22 @@ def tip_mm(z: float) -> float:
     return float(np.interp(z, *zip(*Z_TO_TIP_MM)))
 
 
+def turned(rot):
+    """The gripper axis' real angle (radians) at rotation command `rot` (0 to 1, or an array of them)."""
+    return np.asarray(rot) * np.pi + np.deg2rad(np.interp(rot, *zip(*ROT_LAG_DEG)))
+
+
+def rot_for(angle) -> float:
+    """The rotation command (0 to 1) that puts the gripper axis at `angle` (radians, taken mod pi). Past the last
+    angle the gripper reaches, the nearer end."""
+    a, r = float(angle) % np.pi, np.linspace(0.0, 1.0, 1001)
+    top = float(turned(1.0))
+    return 0.0 if a > top and np.pi - a < a - top else float(np.interp(a, turned(r), r))
+
+
 def finger_polys(pose) -> list[np.ndarray]:
     """The two finger tips as (4, 2) polygons in robot x, y."""
-    th = pose[3] * np.pi
+    th = turned(pose[3])
     c = np.array(pose[:2], float) + TOOL_OFFSET + np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]]) @ TOOL_OFFSET_TURNING
     ax, across = np.array([np.cos(th), np.sin(th)]), np.array([-np.sin(th), np.cos(th)])
     a, b = FINGER_MM[0] / 2 * MM * ax, FINGER_MM[1] / 2 * MM * across
@@ -293,7 +313,7 @@ def check(pose0, pose1, states, held=()) -> Verdict:
     # tips meet outwards along the gripper axis: blocked if that is the frame, or an object the frame would stop.
     half = (sep_mm(pose1[4]) - sep_mm(pose0[4])) / 2 * MM
     if half:
-        axis = np.array([np.cos(pose1[3] * np.pi), np.sin(pose1[3] * np.pi)])
+        axis = np.array([np.cos(turned(pose1[3])), np.sin(turned(pose1[3]))])
         for side, a, b in zip((-1, 1), finger_polys(end), v.fingers):
             path_g = _grow(_raster([_hull(a, b)]), CONTACT_MM)
             if half > 0 and tip1 - CLEAR_MM < FRAME_MM and (_FRAME & path_g).any():

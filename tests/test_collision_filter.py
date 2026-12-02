@@ -163,3 +163,19 @@ def test_cell20_gripper_and_stray_cube():
     finally:
         for k, val in keep.items():
             setattr(cf, k, val)
+
+
+def test_cell20_rotation_lag():
+    """Cell 20 turns about 9 deg short past 90 deg (play_2, 2026-12-02): rot_for commands past it, the tips are drawn
+    where the gripper really points."""
+    keep = {k: getattr(cf, k) for k in list(cf.CELL20) + ["_FRAME"]}
+    cf.use_cell("robot20")
+    try:
+        for deg in (0, 45, 89, 95, 162, 171):
+            assert np.isclose(np.rad2deg(cf.turned(cf.rot_for(np.deg2rad(deg)))), deg, atol=0.2), deg
+        assert cf.rot_for(np.deg2rad(162)) > 0.94  # play_2 episode 4 commanded 0.9 for a slot at 162 deg
+        a, b = (q.mean(0) for q in cf.finger_polys([0.5, 0.5, 0.0, 0.9, 0.825]))
+        assert np.isclose(np.degrees(np.arctan2(b[1] - a[1], b[0] - a[0])) % 180, 153, atol=0.5)
+    finally:
+        for k, val in keep.items():
+            setattr(cf, k, val)
