@@ -934,13 +934,15 @@ class Primitives:
             return "it is not seen in the slot's notch"
         c, a = np.array(slot.xy, float), _rect_angle(slot.footprint_xy)[0]
         along, notch, mm = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)]), cf.MM
-        d = notch if np.dot(np.subtract(CENTRE, c), notch) >= 0 else -notch  # out of the end facing the glass centre
+        d0 = notch if np.dot(np.subtract(CENTRE, c), notch) >= 0 else -notch  # out of the end facing the glass centre first
         rot = cf.rot_for(a)  # tip axis along the slot's length: each tip is 5 mm across the notch
         half = cf.FINGER_MM[1] / 2  # a tip reaches this far along the push
         z = NOTCH_PUSH_Z
         (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
         reason = ""
-        for side in (1, -1):  # the other tip beside one end of the slot or the other: the first the filter allows
+        # the other tip beside one end of the slot or the other, out of either open end: the first the filter allows
+        # (prim_43: from the centre's side the other tip would have come down on the pan either way)
+        for d, side in ((d0, 1), (d0, -1), (-d0, 1), (-d0, -1)):
             mid = along * side * cf.sep_mm(self.open) / 2 * mm  # tips' midpoint from the tip in the notch
             start, end = c - d * (7.5 + half + NOTCH_PUSH_GAP_MM) * mm + mid, c + d * (7.5 + NOTCH_PUSH_PAST_MM - half) * mm + mid  # cube's back face this far out
             p0 = [*self._cmd(start, rot).values(), 1.0, rot, self.open]
@@ -958,7 +960,9 @@ class Primitives:
         """Get a cube out of the slot's notch (Slot.stl: 13.5 mm wide, open at both ends along the slot's width,
         floor 5 mm up, walls 16 mm; a seated cube's top is 1 mm below them). Four ways, to be compared (Kei, 2026-11-26):
           push   one open tip, its 5 mm side across the notch (4.25 mm to spare each side), goes along the notch
-                 2.5 mm above its floor and pushes the cube out; the other tip runs beside the slot's end
+                 at NOTCH_PUSH_Z and pushes the cube out of either open end; the other tip runs beside the slot's end.
+                 Pushed NOTCH_PUSH_TRIES times while it stays in the notch, then the grasp way (also when a push again
+                 does not fit)
           drop   grasp the slot, carry it to a free spot, let it fall from the top: the cube bounces out
           swing  grasp the slot at one end, turn the gripper to and fro at the top height: the cube slides out
           grasp  open tips beside the notch's open ends, closed into the notch on the cube (+-1.5 mm across it)"""
@@ -981,7 +985,8 @@ class Primitives:
                 plan = self._notch_push(cube, ways)
             if isinstance(plan, str) and not move_slot:
                 print(f"{cube} out of slot (push): {plan}, not tried (move_slot=True carries the slot out first)", flush=True)
-                return False
+                # a push again that does not fit: lift it out instead (Kei, 2026-12-02; prim_43: the other tip on the pan)
+                return self.cube_out_of_slot(cube, "grasp") if tries < NOTCH_PUSH_TRIES else False
             if isinstance(plan, str):  # no room where the slot is (its notch towards the frame): carry it out first
                 print(f"{cube} out of slot (push): {plan}; moving the slot first", flush=True)
                 if not (self.pick_place("slot", self._free_spot("slot")) and self.goto(f"{cube} out of slot: to the park to look", x=PARK[0], y=PARK[1])):
@@ -1036,8 +1041,9 @@ class Primitives:
         st = self.env.look_again()[cube]
         if st.status != "on_glass":
             print(f"{cube} out of slot ({way}): still {st.status}{' on ' + st.on if st.on else ''} afterwards", flush=True)
-            if way == "push" and tries > 1 and getattr(st, "in_notch", False):  # moved but not out: push again
-                return self.cube_out_of_slot(cube, way, tries - 1, move_slot)
+            if way == "push" and getattr(st, "in_notch", False):  # moved but not out: push again, then lift it out (Kei,
+                # 2026-12-02: pushes work sometimes; prim_41-43 the cube slid, jammed and took the slot along)
+                return self.cube_out_of_slot(cube, way, tries - 1, move_slot) if tries > 1 else self.cube_out_of_slot(cube, "grasp")
         return st.status == "on_glass"
 
     def cube_onto_pan(self, cube: str) -> bool:
