@@ -252,25 +252,27 @@ def _hull(a, b) -> np.ndarray:
     return cv2.convexHull(np.float32(np.vstack([a, b]))).reshape(-1, 2)
 
 
-def check(pose0, pose1, states, held=(), soft=()) -> Verdict:
+def check(pose0, pose1, states, held=(), soft=(), ignore=()) -> Verdict:
     """May the arm go from pose0 to pose1? `states` is SceneTracker's {name: ObjectState}.
 
     `held`: the objects in the grasp, which are no obstacle to lowering or to letting go. The caller keeps them:
     pass the previous sent move's `verdict.held` (a closing move adds what it clamps, an opening move empties it).
     Without it a grasped object can be carried but not put down again.
     `soft`: objects the tips may come down onto (the rope, Kei 2026-12-02); they are pushed and jam as any other.
+    `ignore`: no obstacle at all, but not in the grasp either: the object a primitive pushes on purpose (a cube out of
+    the slot's notch or off the pan; as `held` it was taken to fill the space between the open tips, prim_46).
 
     The move is taken as the env sends it: x, y first, then z, then rotation, then the gripper.
     """
     pose0, pose1 = np.asarray(pose0, float), np.asarray(pose1, float)
     v = Verdict(False, "", fingers=finger_polys(pose1))
-    missing = [n for n, s in states.items() if s.status == "unaccounted" and n not in held]
+    missing = [n for n, s in states.items() if s.status == "unaccounted" and n not in held and n not in ignore]
     up = pose1[2] > pose0[2] and np.allclose(np.delete(pose1, 2), np.delete(pose0, 2))
     if missing and not up:  # straight up meets nothing; staying down is worse (play_1 episode 4: the arm stayed at the slot)
         v.reason = f"blocked: {', '.join(missing)} unaccounted for"
         return v
     held = [n for n in held if n in states]
-    masks, tops = _obstacles(states, held)
+    masks, tops = _obstacles(states, [*held, *(n for n in ignore if n in states)])
 
     # the fingers along the move: x, y at the old rotation, then the turn at the new x, y; the gripper stays as it was
     end = pose1.copy(); end[4] = pose0[4]

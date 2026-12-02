@@ -112,6 +112,7 @@ RECLOSE_EASE = 0.05         # grasp: after closing, open this much and close aga
 LIFT_RISE_PX = 40           # grasp: a lifted object rises at least this much in the top view (the slot rose ~100 px)
 DROP_PX = 50                # before lowering: a held object this far from where the carry should have put it was dropped
 FREE_MM = 22.0             # reset: a cube is put down at least this far from every other object's outline
+FREE_MIN_MM = 18.0         # ... or this far when no place is that free
 PARK = CELL_PARK["robot20"]  # scene check: the arm looks from here at the top height, as the reset's first look
 EDGE_MM = 10.0             # scene check: closest a rigid object may lie to the frame (the rope: some part of it farther).
                            # ponytail: first guess (a tip is 5 mm, plus the filter's margins); tune in supervised runs
@@ -619,13 +620,15 @@ class Primitives:
 
     def _free_spot(self, name: str) -> np.ndarray | None:
         """The place nearest CENTRE, EDGE_MM + 10 mm from the frame, that is at least FREE_MM from every other object's
-        outline (edges included; prim_28: corners only put a cube on the pan's edge), or None: no free place."""
+        outline (edges included; prim_28: corners only put a cube on the pan's edge), else FREE_MIN_MM (prim_46: four
+        objects on the glass left no place 22 mm from all; the open tips reach 16 mm from the cube's centre, and the
+        place itself is asked of the filter), or None: no free place."""
         others = [np.asarray(s.footprint_xy) for n, s in self.env.states.items() if n != name and getattr(s, "footprint_xy", None) is not None]
         x0, y0, x1, y1 = cf.GLASS
         m = (EDGE_MM + 10) * cf.MM
-        ring = [np.array(CENTRE) + r * np.array([np.cos(t), np.sin(t)]) for r in (0, 0.07, 0.14, 0.21, 0.28) for t in np.arange(0, 2 * np.pi, np.pi / 8)]
-        ok = [p for p in ring if x0 + m < p[0] < x1 - m and y0 + m < p[1] < y1 - m and _clear_of(p, others, FREE_MM)]
-        return ok[0] if ok else None
+        ring = [np.array(CENTRE) + r * np.array([np.cos(t), np.sin(t)]) for r in (0, 0.07, 0.14, 0.21, 0.28, 0.35) for t in np.arange(0, 2 * np.pi, np.pi / 8)]
+        ring = [p for p in ring if x0 + m < p[0] < x1 - m and y0 + m < p[1] < y1 - m]
+        return next((p for mm in (FREE_MM, FREE_MIN_MM) for p in ring if _clear_of(p, others, mm)), None)
 
     def reset_objects(self) -> list[str]:
         """Make the scene fit for play (Kei, 2026-11-27: with as little moving as possible; 2026-11-30: automatic for
@@ -999,8 +1002,8 @@ class Primitives:
             start, end = c - d * (7.5 + half + NOTCH_PUSH_GAP_MM) * mm + mid, c + d * (7.5 + NOTCH_PUSH_PAST_MM - half) * mm + mid  # cube's back face this far out
             p0 = [*self._cmd(start, rot).values(), 1.0, rot, self.open]
             p1, p2 = [*p0[:2], z, rot, self.open], [*self._cmd(end, rot).values(), z, rot, self.open]
-            v = cf.check(p0, p1, self.env.states, soft=("rope",))  # the soft rope does not stop the tip coming down (Kei, prim_45)
-            v = cf.check(p1, p2, self.env.states) if v.allowed else v
+            v = cf.check(p0, p1, self.env.states, soft=("rope",), ignore=(cube,))  # the soft rope does not stop the tip coming down (Kei, prim_45)
+            v = cf.check(p1, p2, self.env.states, ignore=(cube,)) if v.allowed else v  # as it is done
             if v.allowed and all(ax <= q[0] <= bx and ay <= q[1] <= by for q in (p0, p2)):
                 return p0, p2, rot, z
             if not v.allowed and ways is not None and z == NOTCH_PUSH_Z:
@@ -1070,16 +1073,16 @@ class Primitives:
                 # from here the tip acts on the cube: the filter takes it as held, as in cube_off_pan (the plan was
                 # checked from the park, where nothing hides it). prim_38: with the arm low beside the slot the top
                 # view read the cube out of the notch, the slot counted 10 mm larger, and the last step down was refused
-                self.env.held, self.env.soft = [cube], ("rope",)  # ... and the tip may come down onto the soft rope (Kei,
-                try:                                            # 2026-12-02, prim_45: the table puts the tip at 6 mm, the rope is 8)
+                self.env.ignore, self.env.soft = (cube,), ("rope",)  # ... and the tip may come down onto the soft rope
+                try:                                               # (Kei, 2026-12-02, prim_45: the table puts the tip at 6 mm)
                     ok = self.goto(f"{name}: down", z=z)
                     self.env.soft = ()  # the push itself: the rope as always (not against the frame)
                     ok = ok and self.goto(f"{name}: push", x=p2[0], y=p2[1])
                 finally:
-                    self.env.held, self.env.soft = [], ()
-                if not ok:
+                    self.env.ignore, self.env.soft = (), ()
+                if not ok:  # stopped on the way: look all the same, then push again or lift it out (prim_46)
                     self._give_up(name)
-                ok = ok and self.goto(f"{name}: up", z=1.0)
+                ok = self.goto(f"{name}: up", z=1.0)
         elif way == "drop":
             ok = self.grasp("slot") and self.place(self._free_spot("slot"), tip_mm=cf.tip_mm(1.0))
         elif way == "swing":
@@ -1095,9 +1098,14 @@ class Primitives:
             ok = self.place(spot)  # back at the carry's rotation: the tips are over the spot again
         elif way == "grasp":
             rot = cf.rot_for(np.arctan2(notch[1], notch[0]))  # tips at the notch's two open ends
-            ok = self._run(f"{cube} out of slot (grasp)", [("up", dict(z=1.0)), ("open", dict(grip=self.open)), ("turn", dict(rot=rot)),
-                                                           ("over it", self._cmd(c, rot)), ("down", dict(z=z_for_tip(SLOT_FLOOR_MM + 2.5))),
-                                                           ("close", dict(grip=self.closed)), ("lift", dict(z=1.0))])
+            label = f"{cube} out of slot (grasp)"
+            ok = self._run(label, [("up", dict(z=1.0)), ("open", dict(grip=self.open)), ("turn", dict(rot=rot)), ("over it", self._cmd(c, rot))])
+            self.env.soft = ("rope",)  # the tips may come down onto the soft rope (Kei, 2026-12-02)
+            try:
+                ok = ok and self._run(label, [("down", dict(z=z_for_tip(SLOT_FLOOR_MM + 2.5)))])
+            finally:
+                self.env.soft = ()
+            ok = ok and self._run(label, [("close", dict(grip=self.closed)), ("lift", dict(z=1.0))])
             # ponytail: the filter takes the slot, not the cube, as clamped (the cube has no outline of its own up
             # there); harmless here, the slot is only "held" until the cube is let go
             ok = ok and self.place(self._free_spot(cube))
@@ -1178,12 +1186,12 @@ class Primitives:
         if not self._run(f"{cube} off pan", [("up", dict(z=1.0)), ("close", dict(grip=self.closed)), ("turn", dict(rot=rot)),
                                              ("beside the pan", self._cmd(start, rot))]):
             return False
-        self.env.held = [cube]
+        self.env.ignore = (cube,)  # pushed on purpose: no obstacle (not held: that fills the space between the tips)
         try:
             ok = all(self.goto(f"{cube} off pan: {label}", **kw) for label, kw in
                      (("down", dict(z=z_for_tip(PAN_PUSH_TIP_MM))), ("push", self._cmd(end, rot))))
         finally:
-            self.env.held = []
+            self.env.ignore = ()
         ok = self.goto(f"{cube} off pan: up", z=1.0) and ok
         if not (ok and self.goto(f"{cube} off pan: to the park to look", x=PARK[0], y=PARK[1])):
             return False

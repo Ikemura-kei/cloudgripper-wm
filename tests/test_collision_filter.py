@@ -188,3 +188,14 @@ def test_soft_objects_do_not_stop_lowering():
     over, down = _pose(0.5, 0.5, z=1.0), _pose(0.5, 0.5, z=0.1)
     assert "lowering onto rope" in cf.check(over, down, rope).reason
     assert cf.check(over, down, rope, soft=("rope",)).allowed
+
+
+def test_ignored_object_is_not_held_between_the_tips():
+    """prim_46 (2026-12-02): a cube pushed out of the notch was passed as held, so the filter put it between the open
+    tips and refused lowering them beside the pan ("lowering cube_white onto pan"). `ignore` drops it as an obstacle
+    only."""
+    states = dict(pan=_obj(0.5, 0.5, 10, 7), cube_white=SimpleNamespace(status="stacked", on="slot", height_mm=10, footprint_xy=None))
+    over, down = _pose(0.5, 0.5, z=1.0), _pose(0.5, 0.5, z=0.1)  # the pan between the open tips, under neither
+    assert "lowering cube_white onto pan" in cf.check(over, down, states, held=["cube_white"]).reason
+    v = cf.check(over, down, states, ignore=("cube_white",))
+    assert v.allowed and v.held == []

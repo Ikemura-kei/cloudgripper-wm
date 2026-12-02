@@ -823,3 +823,15 @@ def test_notch_push_after_clearing_a_corner_cluster(prim):
     prim.cube_out_of_slot("cube_white", "push")
     labels = [l for l, _ in prim.log]
     assert any(l.startswith("push cube_blue") for l in labels) and "cube_white out of slot (push): push" in labels
+
+
+def test_notch_push_again_and_lift_out_after_prim46(prim):
+    """prim_46 (2026-12-02): after one push the cube was still in; the second push, from the pan's side, was refused on
+    the way down ("lowering cube_white onto pan": the cube passed as held). Now nothing is refused for that: the cube is
+    pushed again, then lifted out (the tips may come down onto the rope) and put down where there is room."""
+    rr = _follow(prim)
+    prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim46_after_one_push.npz"))
+    prim.cube_out_of_slot("cube_white", "push")
+    labels = [l for l, b in prim.log]
+    assert not [l for l, b in prim.log if b], [l for l, b in prim.log if b]
+    assert labels.count("cube_white out of slot (push): down") >= 2 and "cube_white out of slot (grasp): lift" in labels and "place: let go" in labels
