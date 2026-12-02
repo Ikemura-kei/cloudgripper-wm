@@ -166,6 +166,8 @@ def _blockers(reason: str, name: str) -> set | None:
         b = set(reason.split("lowering onto ", 1)[1].split(", "))
     elif m := re.search(r"come down [-\d.]+ mm from (\w+)", reason):
         b = {m.group(1)}
+    elif m := re.search(r" touches ([\w, ]+)$", reason):  # `_notch_push`: what the slot would push along
+        b = set(m.group(1).split(", "))
     else:
         return None
     return None if b & {"the frame", name} else b
@@ -1003,6 +1005,12 @@ class Primitives:
                 return p0, p2, rot, z
             if not v.allowed and ways is not None and z == NOTCH_PUSH_Z:
                 ways.append((v.fingers, v.reason, cf.LOWER_MM + UNBLOCK_MARGIN_MM))
+                # the slot would take what touches it against the frame (prim_45: the pan, and the blue cube beyond
+                # it): those are in the way too, until they are clear of the slot (Kei, 2026-12-02: clear them first)
+                touching = [n for n, o in self.env.states.items() if n not in ("slot", cube) and getattr(o, "footprint_xy", None) is not None
+                            and _gap_mm(slot.footprint_xy, o.footprint_xy) <= cf.CONTACT_MM + 1]
+                if "against the frame" in v.reason and "slot" in v.reason and touching:
+                    ways.append(([np.asarray(slot.footprint_xy)], f"blocked: the slot touches {', '.join(touching)}", cf.CONTACT_MM + 1 + UNBLOCK_MARGIN_MM))
             reason = v.reason if not v.allowed else "outside the arm's range"
         return f"no room for the tips ({reason})"
 
@@ -1029,7 +1037,7 @@ class Primitives:
             # the tips come down on neighbours (prim_37: the white cube and the pan at the slot's end): move them, one
             # a round, as a grasp does (`_unblock`); never the slot, the cube is in it
             for _ in range(NOTCH_ROOM_ROUNDS):
-                if not (isinstance(plan, str) and self._unblock(cube, [w for w in ways if "slot" not in w[1]])):
+                if not (isinstance(plan, str) and self._unblock(cube, [w for w in ways if "slot" not in (_blockers(w[1], cube) or {"slot"})])):
                     break
                 ways = []
                 plan = self._notch_push(cube, ways)
