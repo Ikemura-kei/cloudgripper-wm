@@ -385,10 +385,11 @@ def test_cube_pushed_out_after_moving_the_slot(prim, monkeypatch):
     notch = lambda x: dict(slot=_obj(x, 0.5, 15, 16, 25.5),  # long along y: the notch runs along x, towards the frame
                            cube_blue=SimpleNamespace(status="stacked", on="slot", height_mm=10, footprint_xy=None, inferred_xy=(x, 0.5), in_notch=True))
     prim.scene.update(notch(x0 + 20 * cf.MM))
-    plan = prim._notch_push("cube_blue")  # the tip comes down over the frame, a bit above it (Kei, 2026-12-02) ...
-    assert not isinstance(plan, str) and plan[3] > P.NOTCH_PUSH_Z
-    monkeypatch.setattr(P, "NOTCH_PUSH_ZS", (P.NOTCH_PUSH_Z,))  # ... at the usual height it would come down onto it
-    assert isinstance(prim._notch_push("cube_blue"), str)
+    assert isinstance(prim._notch_push("cube_blue"), str)  # at the push height the tip would come down onto the frame ...
+    monkeypatch.setattr(P, "NOTCH_PUSH_ZS", (P.NOTCH_PUSH_Z, 0.33))  # ... a height over it is tried when there is one
+    plan = prim._notch_push("cube_blue")
+    assert not isinstance(plan, str) and plan[3] == 0.33
+    monkeypatch.setattr(P, "NOTCH_PUSH_ZS", (P.NOTCH_PUSH_Z,))
     looks = iter([notch(0.4), dict(cube_blue=_obj(0.45, 0.5, 10, 10))])  # after the carry; after the push
     prim.env._tracker.refresh = lambda b, t: (prim.scene.update(next(looks)), prim.scene)[1]
     n, slot_room = len(prim.log), prim._slot_room
@@ -802,9 +803,10 @@ def test_boxed_slot_cube_pushed_over_the_pan(prim, monkeypatch):
     import cloudgripper_wm.primitives as P
     rr = _follow(prim)
     prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim44_slot_boxed.npz"))
+    monkeypatch.setattr(P, "NOTCH_PUSH_ZS", (P.NOTCH_PUSH_Z, 0.33))  # a height over the pan, when there is one
     plan = prim._notch_push("cube_white")
-    assert not isinstance(plan, str) and plan[3] > P.NOTCH_PUSH_Z
-    # without the higher pushes (Kei: push the slot first, the tips may come down onto the rope rather than a hand
+    assert not isinstance(plan, str) and plan[3] == 0.33
+    # at the push height alone (Kei: push the slot first, the tips may come down onto the rope rather than a hand
     # moving things): the slot goes into free glass, its push line beside its centre (the pan); then the push fits
     monkeypatch.setattr(P, "NOTCH_PUSH_ZS", (P.NOTCH_PUSH_Z,))
     assert isinstance(prim._notch_push("cube_white"), str)

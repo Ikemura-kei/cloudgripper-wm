@@ -94,9 +94,10 @@ SLOT_TOP_MM, SLOT_FLOOR_MM = 16.0, 5.0  # Slot.stl (stored upside down): walls' 
 # ponytail: one guess between two results; 0.18 if 0.21 passes over the cube, 0.24 if it still slides
 NOTCH_PUSH_Z = 0.21
 # ... and higher when the tip cannot come down at NOTCH_PUSH_Z beside the slot (Kei, 2026-12-02: over the frame or the
-# pan, a bit above their height, it still meets the cube): by the height table 7.6 and 9.1 mm, over the frame (6.25)
-# and the pan (7) with CLEAR_MM; the cube's top is 15. ponytail: table heights; the open tip sits 2-3 mm higher
-NOTCH_PUSH_ZS = (NOTCH_PUSH_Z, 0.27, 0.33)
+# pan, a bit above their height, it still meets the cube). Tried 0.27 and 0.33 (by the closed-tip table 7.6 and 9.1 mm):
+# 0.33 passed over the cube (prim_47, side view: the tip at the slot's top), as 0.27 did in prim_18; 0.21 meets it.
+# The table is far off for the open tips lowered from above: heights to add once they are measured
+NOTCH_PUSH_ZS = (NOTCH_PUSH_Z,)
 NOTCH_PUSH_PAST_MM = 8.0   # the push ends with the cube's back face this far past the slot's side (2 mm left it on
                            # the edge, prim_20)
 NOTCH_ROOM_ROUNDS = 2  # cube out of the slot by pushing: objects moved out of the tips' way first, one a round
@@ -1116,12 +1117,13 @@ class Primitives:
         if not (ok and self.goto(f"{cube} out of slot: to the park to look", x=PARK[0], y=PARK[1])):
             return False
         st = self.env.look_again()[cube]
-        if st.status != "on_glass":
+        out = st.status in ("on_glass", "off_glass")  # off_glass: seen from above only, not on the slot (prim_47: the
+        if not out:                                   # white cube put down over the gantry rail, missed from below)
             print(f"{cube} out of slot ({way}): still {st.status}{' on ' + st.on if st.on else ''} afterwards", flush=True)
             if way == "push" and getattr(st, "in_notch", False):  # moved but not out: push again, then lift it out (Kei,
                 # 2026-12-02: pushes work sometimes; prim_41-43 the cube slid, jammed and took the slot along)
                 return self.cube_out_of_slot(cube, way, tries - 1, move_slot) if tries > 1 else self.cube_out_of_slot(cube, "grasp")
-        return st.status == "on_glass"
+        return out
 
     def cube_onto_pan(self, cube: str) -> bool:
         """Grasp the cube and let it go PAN_DROP_MM above the middle of the pan's round part (Kei, 2026-12-01); it

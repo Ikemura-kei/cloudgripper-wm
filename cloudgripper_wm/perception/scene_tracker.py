@@ -463,6 +463,19 @@ class SceneTracker:
                         q = self._to_top(np.argwhere(m)[:, ::-1])
                         (qx0, qy0), (qx1, qy1) = q.min(0), q.max(0)
                         self.top.add(name, box=np.float32([qx0 - 4, qy0 - 0.45 * (qy1 - qy0) - 4, qx1 + 4, qy1 + 4]))
+        # 1c. still not found below but seen from above: a point where the top view puts its lower half (prim_47: the
+        # white cube on the glass over the gantry rail, its grey one region with the rail's, of no cube's size)
+        for name in sorted(n for n in rigid_missing if n not in self.base.ids):
+            mt = self.top.masks.get(name)
+            if mt is None or not mt.any():
+                continue
+            ys, xs = np.nonzero(mt)
+            low = ys >= np.median(ys)  # the front face, nearer the glass than the top face
+            p = cv2.perspectiveTransform(np.float32([[[xs[low].mean(), ys[low].mean()]]]), np.linalg.inv(self.H))[0]
+            if self.x0 <= p[0, 0] <= self.x1 and self.y0 <= p[0, 1] <= self.y1:
+                with self._ctx():
+                    self.base.add(name, points=p)
+                    self.prompts["base", name] = ("points", p)
         with self._ctx():
             self.base.track(), self.top.track()
         # 2. rope: a colour seed gives a few points, SAM 2 makes the mask
