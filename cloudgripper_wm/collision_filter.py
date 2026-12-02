@@ -168,8 +168,10 @@ def _raster(polys) -> np.ndarray:
 
 
 def _grow(m: np.ndarray, mm: float) -> np.ndarray:
-    k = 2 * int(round(mm * MM * _PX)) + 1
-    return cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    r = int(round(mm * MM * _PX))
+    if r > 10:  # a big disc kernel is slow (ROPE_LOCAL_MM: 15 of a check's 17 ms); the distance transform takes 0.3 ms
+        return (cv2.distanceTransform((m == 0).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE) <= r + 0.5).astype(np.uint8)
+    return cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
 
 
 def _frame() -> np.ndarray:
