@@ -926,6 +926,35 @@ class Primitives:
         ways = []
         return not isinstance(self._notch_push(cube, ways), str) or any(_blockers(r, cube) and "slot" not in r for _, r, _ in ways)
 
+    def _slot_room(self, cube: str) -> bool:
+        """No notch push fits where the slot is: push the slot (the cube in its notch goes along, the tips at
+        PUSH_TIP_MM meet its base) ROOM_PUSH_MM or half that, in 12 directions, those towards the glass centre first,
+        to where one fits as predicted (slot and cube shifted), the first the filter allows (Kei, 2026-12-02: prim_44,
+        the pan and the rope at both notch ends). True: pushed."""
+        states, slot = self.env.states, self.env.states["slot"]
+        inward = np.subtract(CENTRE, slot.xy)
+        dirs = sorted((np.array([np.cos(t), np.sin(t)]) for t in np.arange(0, 2 * np.pi, np.pi / 6)), key=lambda d: -float(d @ inward))
+        for d in dirs:
+            for mm in (ROOM_PUSH_MM, ROOM_PUSH_MM / 2):
+                plan = self._push_plan("slot", d, mm, say=False)
+                if plan is None or self._push_why("slot", plan):
+                    continue
+                v, moved = d * mm * cf.MM, dict(states)
+                for n in ("slot", cube):
+                    moved[n] = copy.copy(states[n])
+                    for k in ("xy", "footprint_xy", "inferred_xy"):
+                        if getattr(moved[n], k, None) is not None:
+                            setattr(moved[n], k, np.asarray(getattr(moved[n], k), float) + v)
+                self.env.states = moved
+                try:
+                    fits = not isinstance(self._notch_push(cube), str)
+                finally:
+                    self.env.states = states
+                if fits:
+                    print(f"{cube}: making room, pushing the slot {mm:.1f} mm at {np.degrees(np.arctan2(d[1], d[0])):.0f} deg", flush=True)
+                    return self.push("slot", d, mm)
+        return False
+
     def _notch_push(self, cube: str, ways: list | None = None):
         """(start pose, end pose, rot, z) for pushing `cube` out of the slot's notch with one open tip, or why not.
         `ways`: each blocked way is appended as `_unblock` takes it."""
@@ -983,6 +1012,10 @@ class Primitives:
                     break
                 ways = []
                 plan = self._notch_push(cube, ways)
+            # still no room: push the slot itself where the notch push fits, look again (Kei, 2026-12-02)
+            if isinstance(plan, str) and self._slot_room(cube) and self.goto(f"{cube} out of slot: to the park to look", x=PARK[0], y=PARK[1]):
+                self.env.look_again()
+                plan = self._notch_push(cube)
             if isinstance(plan, str) and not move_slot:
                 print(f"{cube} out of slot (push): {plan}, not tried (move_slot=True carries the slot out first)", flush=True)
                 # a push again that does not fit: lift it out instead (Kei, 2026-12-02; prim_43: the other tip on the pan)

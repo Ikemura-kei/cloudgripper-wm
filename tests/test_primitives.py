@@ -338,6 +338,23 @@ def test_slot_is_carried_across_its_width(prim):
     assert abs(u._target_pos[3] - 0.5) < 1e-6 and prim.env.held == []  # tips were separated along y, its width
 
 
+def test_slot_pushed_where_the_notch_push_fits(prim):
+    """No notch push where the slot is (prim_44: pan and rope at both notch ends): the slot, cube and all, is pushed
+    to where one fits, the directions towards the glass centre first (Kei, 2026-12-02)."""
+    cube = SimpleNamespace(status="stacked", on="slot", height_mm=10, footprint_xy=None, inferred_xy=(0.4, 0.5), in_notch=True)
+    prim.scene.update(slot=_obj(0.4, 0.5, 15, 16, 25.5), cube_blue=cube)
+    real, pushed = prim._notch_push, []
+    prim._notch_push = lambda c, ways=None: real(c, ways) if prim.env.states["slot"].xy[0] > 0.41 else "no room (test)"
+    push = prim.push
+    prim.push = lambda n, d, mm: (pushed.append((n, np.asarray(d), mm)), push(n, d, mm))[1]
+    assert prim._slot_room("cube_blue") and pushed[0][0] == "slot" and pushed[0][1][0] > 0
+    assert np.dot(pushed[0][1], np.subtract(CENTRE, (0.4, 0.5))) > 0  # towards the glass centre
+    assert prim.scene["slot"].xy[0] == 0.4  # the prediction did not move the scene
+    prim._notch_push = lambda c, ways=None: "no room (test)"
+    pushed.clear()
+    assert not prim._slot_room("cube_blue") and not pushed
+
+
 @pytest.mark.parametrize("way", ["push", "drop", "swing", "grasp"])
 def test_cube_out_of_slot(prim, way):
     slot = _obj(0.4, 0.5, 15, 16, 25.5)  # long along y: the notch runs along x
@@ -370,11 +387,20 @@ def test_cube_pushed_out_after_moving_the_slot(prim):
     assert isinstance(prim._notch_push("cube_blue"), str)  # the tip would come down over the frame to enter the notch
     looks = iter([notch(0.4), dict(cube_blue=_obj(0.45, 0.5, 10, 10))])  # after the carry; after the push
     prim.env._tracker.refresh = lambda b, t: (prim.scene.update(next(looks)), prim.scene)[1]
-    n = len(prim.log)
-    assert not prim.cube_out_of_slot("cube_blue", "push") and len(prim.log) == n  # by default the slot is not carried
+    n, slot_room = len(prim.log), prim._slot_room
+    prim._slot_room = lambda c: False  # no push of the slot fits: by default nothing is done, move_slot=True carries it
+    assert not prim.cube_out_of_slot("cube_blue", "push") and len(prim.log) == n
     assert prim.cube_out_of_slot("cube_blue", "push", move_slot=True)
     labels = [l for l, _ in prim.log]
     assert labels.index("grasp slot: close") < labels.index("cube_blue out of slot (push): push")
+    # a push of the slot that fits: it is pushed away from the frame, not carried (Kei, 2026-12-02)
+    prim._slot_room = slot_room
+    prim.scene.update(notch(x0 + 20 * cf.MM))
+    prim.log.clear()
+    looks = iter([notch(0.4), dict(cube_blue=_obj(0.45, 0.5, 10, 10))])
+    assert prim.cube_out_of_slot("cube_blue", "push")
+    labels = [l for l, _ in prim.log]
+    assert "grasp slot: close" not in labels and labels.index("push slot: push") < labels.index("cube_blue out of slot (push): push")
 
 
 def test_grasp_checks_the_lift_and_place_checks_for_a_drop(prim):
