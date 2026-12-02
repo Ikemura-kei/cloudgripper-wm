@@ -93,8 +93,10 @@ NOTCH_PUSH_Z = 0.15
 NOTCH_PUSH_PAST_MM = 8.0   # the push ends with the cube's back face this far past the slot's side (2 mm left it on
                            # the edge, prim_20)
 NOTCH_ROOM_ROUNDS = 2  # cube out of the slot by pushing: objects moved out of the tips' way first, one a round
-NOTCH_PUSH_TRIES = 1       # pushes while the cube is still seen in the notch afterwards. Was 3: prim_21 (2026-11-26)
-                           # then carried the slot and pushed again, unattended, and a finger pressed on the slot's edge
+NOTCH_PUSH_TRIES = 2       # pushes while the cube is still seen in the notch afterwards, each planned afresh from the
+                           # park's look. Was 3, then 1: prim_21 (2026-11-26) carried the slot between tries, unattended,
+                           # and a finger pressed on the slot's edge (play never carries it: move_slot False). 2 (Kei,
+                           # 2026-12-02): prim_41 pushed the cube off-centre, it yawed, wedged and stayed in the notch
 NOTCH_PUSH_GAP_MM = 4.0    # ... and it comes down this far from the slot's side (2 mm was refused in prim_17: the tracked
                            # outline is about 1 mm larger than the slot, and the filter adds LOWER_MM)
 SLOT_WALL_MM = 9.75        # centre of either 6 mm wall from the slot's centre, along its length (where it is grasped)
