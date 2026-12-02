@@ -793,11 +793,14 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   45 deg of its length: across it, the notch is open from 5 mm up and holds a cube). Otherwise the push goes through
   the rope (Kei, 2026-11-27): the tips come down low behind the rope's far edge and push the rope into the object.
   play_1: the slot lay in the rope's bend with the pan against it, and every low start was on the rope or the pan.
-- `rope_drag(end, delta, twist=0, together=True)` grasps the rope across it at the first spot, from `ROPE_END_MM`
+- `rope_drag(end, delta, twist=0)` grasps the rope across it at the first spot, from `ROPE_END_MM`
   (20 mm; Kei: thinner at the tip, was 12) in from the end and then every 8 mm along the whole rope, where the filter
-  lets the open tips go down: a rope lying along the frame is taken where it leaves it. It drags and/or twists (turns
-  the gripper while it clamps the rope, Kei 2026-11-27), both in one move or one after the other; play draws drag,
-  twist or both, and together or not, at random. The gripper opens only to `ROPE_OPEN` (0.45, ~13 mm between the tips)
+  lets the open tips go down: a rope lying along the frame is taken where it leaves it. It twists (turns the gripper
+  while it clamps the rope, Kei 2026-11-27), then drags with the twist held (Kei, 2026-12-02: twisted alone, the rope
+  springs back); play draws a drag, or a twist and then the drag. Every rope move (drag, twist, `rope_onto_slot`,
+  `rope_off_slot`) is refused when the rope, moved as one piece with the grasp point, would end more than
+  `ROPE_ON_FRAME_MM` (10 mm) onto the frame, or farther onto it than now (Kei, 2026-12-02: on the frame is fine, not
+  that far; prim_40 carried it 24 mm onto it). The gripper opens only to `ROPE_OPEN` (0.45, ~13 mm between the tips)
   for the rope: fully open, the far tip came down on the pan or slot beside it (play_1 episode 9). Closed across the
   rope at the glass, the rope counts as held (the filter's clamp test misses it: its mask breaks up under the fingers;
   episode 7 the gripper rose with the rope in it). `away_from=(x, y)`: the spot nearest that point, dragged away from
