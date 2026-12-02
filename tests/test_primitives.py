@@ -346,7 +346,7 @@ def test_slot_pushed_where_the_notch_push_fits(prim):
     real, pushed = prim._notch_push, []
     prim._notch_push = lambda c, ways=None: real(c, ways) if prim.env.states["slot"].xy[0] > 0.41 else "no room (test)"
     push = prim.push
-    prim.push = lambda n, d, mm: (pushed.append((n, np.asarray(d), mm)), push(n, d, mm))[1]
+    prim.push = lambda n, d, mm, **kw: (pushed.append((n, np.asarray(d), mm)), push(n, d, mm, **kw))[1]
     assert prim._slot_room("cube_blue") and pushed[0][0] == "slot" and pushed[0][1][0] > 0
     assert np.dot(pushed[0][1], np.subtract(CENTRE, (0.4, 0.5))) > 0  # towards the glass centre
     assert prim.scene["slot"].xy[0] == 0.4  # the prediction did not move the scene
@@ -789,3 +789,16 @@ def test_rope_moves_end_not_far_onto_the_frame(prim):
             assert prim._rope_off_frame(sp[0], drag, _twisted(sp[1], twist) - sp[1])
             drags.append(args)
     assert drags  # still drawn
+
+
+def test_slot_pushed_out_of_a_boxed_corner(prim):
+    """prim_44 (2026-12-02): the white cube in the notch, the pan against the slot, the rope along its other side: no
+    notch push at either end, no clamp of the slot. Kei: push the slot first, the tips may come down onto the rope
+    rather than a hand moving things. The slot goes 25 mm into free glass, its push line beside its centre (the pan);
+    then the notch push fits."""
+    rr = _follow(prim)
+    prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim44_slot_boxed.npz"))
+    assert isinstance(prim._notch_push("cube_white"), str)
+    x0 = prim.scene["slot"].xy[0]
+    assert prim._slot_room("cube_white") and prim.scene["slot"].xy[0] > x0 + 20 * cf.MM
+    assert not isinstance(prim._notch_push("cube_white"), str)

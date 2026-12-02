@@ -43,7 +43,7 @@ def follow(p: Primitives, scene: dict) -> None:
 
     push, slide, place, step = p.push, p.slide, p.place, p.on_step
     unit = lambda d: np.asarray(d, float) / np.linalg.norm(d)
-    p.push = lambda n, d, mm: (ok := push(n, d, mm)) and (move(n, unit(d) * mm * cf.MM) or True) or ok
+    p.push = lambda n, d, mm, **kw: (ok := push(n, d, mm, **kw)) and (move(n, unit(d) * mm * cf.MM) or True) or ok
     p.slide = lambda n, d, mm: (ok := slide(n, d, mm)) and (move(n, unit(d) * mm * cf.MM) or True) or ok
 
     def place_(xy, tip_mm=None):

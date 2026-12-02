@@ -358,13 +358,14 @@ class Primitives:
         return None
 
     # ------------------------------------------------------------------ primitives
-    def _push_plan(self, name: str, direction, dist_mm: float, say: bool = True):
-        """(rot, tips start, tips end, tip height mm) for a push of `name`, or None when it cannot be done."""
+    def _push_plan(self, name: str, direction, dist_mm: float, say: bool = True, onto_rope: bool = False, offset_mm: float = 0.0):
+        """(rot, tips start, tips end, tip height mm) for a push of `name`, or None when it cannot be done. offset_mm:
+        the push line this far beside the centre (across the direction, to its left)."""
         s = self._on_glass(name, say)
         if s is None:
             return None
         d = np.asarray(direction, float) / np.linalg.norm(direction)
-        c, fp = np.array(s.xy), np.asarray(s.footprint_xy)
+        c, fp = np.array(s.xy) + np.array([-d[1], d[0]]) * offset_mm * cf.MM, np.asarray(s.footprint_xy)
         back = float(((c - fp) @ d).max())  # how far the object reaches behind its centre
         rot = cf.rot_for(np.arctan2(d[1], d[0]) + np.pi / 2)
         x0, y0, x1, y1 = cf.GLASS
@@ -379,7 +380,10 @@ class Primitives:
         (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
         reach = lambda p: (q := self._cmd(p, rot)) and ax <= q["x"] <= bx and ay <= q["y"] <= by
         starts = [c - d * (back + (cf.FINGER_MM[1] / 2 + a) * cf.MM) for a in (APPROACH_MM, 6.0, 3.0)]
-        start = next((p for p in starts if inside(p)), next((p for p in starts if reach(p)), starts[0]))
+        # ... and when the full one would come down near another object (prim_44: the pan against the slot's back)
+        others = [o.footprint_xy for n, o in self.env.states.items() if n not in (name, "rope") and getattr(o, "footprint_xy", None) is not None]
+        clear = lambda p: all(_gap_mm(f, o) >= PUSH_CLEAR_MM for f in cf.finger_polys([*self._cmd(p, rot).values(), 0, rot, self.closed]) for o in others)
+        start = next((p for p in starts if inside(p) and clear(p)), next((p for p in starts if inside(p)), next((p for p in starts if reach(p)), starts[0])))
         end = c + d * (dist_mm * cf.MM - back - cf.FINGER_MM[1] / 2 * cf.MM)
         tip = PUSH_TIP_MM
         if not inside(start):  # the push starts over the frame
@@ -392,7 +396,7 @@ class Primitives:
         # the slot's notch is open on both long sides from 5 mm up (13.5 mm wide, a cube in it): up there only its ends,
         # within 45 deg of its length, are solid wall
         solid = name != "slot" or abs(np.cos(np.arctan2(d[1], d[0]) - _rect_angle(fp)[0])) >= np.cos(np.pi / 4)
-        on_rope = getattr(rope, "footprint_xy", None) is not None and \
+        on_rope = not onto_rope and getattr(rope, "footprint_xy", None) is not None and \
             min(_gap_mm(f, rope.footprint_xy) for f in cf.finger_polys([*self._cmd(start, rot).values(), 0, rot, self.closed])) < PUSH_CLEAR_MM
         if on_rope and s.height_mm >= OVER_ROPE_TIP_MM + 4 and solid:
             tip = max(tip, OVER_ROPE_TIP_MM)  # the tips come down over the rope and meet the object's wall
@@ -418,44 +422,52 @@ class Primitives:
             return None
         return rot, start, end, tip
 
-    def _push_fits(self, name: str, plan, say: bool = False) -> bool:
+    def _push_fits(self, name: str, plan, say: bool = False, onto_rope: bool = False) -> bool:
         """Does the filter allow the lowering behind `name` and the push itself, as the scene is now, with the tips
-        coming down PUSH_CLEAR_MM from every other object they could meet (not one they stay CLEAR_MM above)?"""
-        return not self._push_why(name, plan, say)
+        coming down PUSH_CLEAR_MM from every other object they could meet (not one they stay CLEAR_MM above)?
+        onto_rope: the tips may come down onto the rope (it is soft); the push itself is checked as always."""
+        return not self._push_why(name, plan, say, onto_rope)
 
     def _push_down(self, plan) -> list:
         """The pose at the bottom behind the object, where the closed tips come down for a push."""
         rot, start, _, tip = plan
         return [*self._cmd(start, rot).values(), z_for_tip(tip), rot, self.closed]
 
-    def _push_why(self, name: str, plan, say: bool = False) -> str:
+    def _push_why(self, name: str, plan, say: bool = False, onto_rope: bool = False) -> str:
         """Why the push `plan` of `name` may not be done ("" when it may): see `_push_fits`."""
         rot, start, end, tip = plan
         over, z = [*self._cmd(start, rot).values(), 1.0, rot, self.closed], z_for_tip(tip)
         down = [*over[:2], z, rot, self.closed]
         why = ""
         for n, s in self.env.states.items():  # first: it is cheap, the filter's checks are not (~16 ms each)
-            if not why and n != name and getattr(s, "footprint_xy", None) is not None and s.height_mm > tip - cf.CLEAR_MM:
+            if not why and n != name and not (onto_rope and n == "rope") and getattr(s, "footprint_xy", None) is not None and s.height_mm > tip - cf.CLEAR_MM:
                 g = min(_gap_mm(f, s.footprint_xy) for f in cf.finger_polys(down))
                 why = f"the tips would come down {g:.1f} mm from {n} (needs {PUSH_CLEAR_MM:.0f})" if g < PUSH_CLEAR_MM else ""
-        for a, b in ((over, down), (down, [*self._cmd(end, rot).values(), z, rot, self.closed])):
-            v = cf.check(a, b, self.env.states) if not why else None
+        for a, b, held in ((over, down, ["rope"] if onto_rope else []), (down, [*self._cmd(end, rot).values(), z, rot, self.closed], [])):
+            v = cf.check(a, b, self.env.states, held) if not why else None
             why = why or ("" if v.allowed else v.reason)
         if why and say:
             print(f"push {name}: {why}, not tried", flush=True)
         return why
 
-    def push(self, name: str, direction, dist_mm: float) -> bool:
+    def push(self, name: str, direction, dist_mm: float, onto_rope: bool = False, offset_mm: float = 0.0) -> bool:
         """Push `name` by dist_mm along `direction` (robot x, y) with the closed gripper held across the direction.
         Asked of the filter first (`_push_fits`): one it would stop is not tried, nothing moves (play_1: two pushes
-        went down and were stopped on the way)."""
-        plan = self._push_plan(name, direction, dist_mm)
-        if plan is None or not self._push_fits(name, plan, say=True):
+        went down and were stopped on the way). onto_rope: the tips may come down onto the rope, it is soft (Kei,
+        2026-12-02: rather than a hand moving things); the push itself is checked as always. offset_mm: see _push_plan."""
+        plan = self._push_plan(name, direction, dist_mm, onto_rope=onto_rope, offset_mm=offset_mm)
+        if plan is None or not self._push_fits(name, plan, say=True, onto_rope=onto_rope):
             return False
         rot, start, end, tip = plan
-        return self._run(f"push {name}", [("up", dict(z=1.0)), ("close", dict(grip=self.closed)), ("turn", dict(rot=rot)),
-                                           ("behind it", self._cmd(start, rot)), ("down", dict(z=z_for_tip(tip))),
-                                           ("push", self._cmd(end, rot)), ("up", dict(z=1.0))])
+        label, held = f"push {name}", list(self.env.held)
+        if not self._run(label, [("up", dict(z=1.0)), ("close", dict(grip=self.closed)), ("turn", dict(rot=rot)), ("behind it", self._cmd(start, rot))]):
+            return False
+        self.env.held = held + (["rope"] if onto_rope else [])  # the filter lets the tips down onto it
+        try:
+            ok = self._run(label, [("down", dict(z=z_for_tip(tip)))])
+        finally:
+            self.env.held = held
+        return ok and self._run(label, [("push", self._cmd(end, rot)), ("up", dict(z=1.0))])
 
     def _fingers(self, c, th: float, grip: float) -> list:
         """The tips' outlines at the bottom, midpoint c, gripper axis th (rad), opened to grip."""
@@ -930,14 +942,18 @@ class Primitives:
         """No notch push fits where the slot is: push the slot (the cube in its notch goes along, the tips at
         PUSH_TIP_MM meet its base) ROOM_PUSH_MM or half that, in 12 directions, those towards the glass centre first,
         to where one fits as predicted (slot and cube shifted), the first the filter allows (Kei, 2026-12-02: prim_44,
-        the pan and the rope at both notch ends). True: pushed."""
+        the pan and the rope at both notch ends). None fits: the same with the tips allowed onto the rope (Kei: no hand
+        moving things). True: pushed."""
         states, slot = self.env.states, self.env.states["slot"]
         inward = np.subtract(CENTRE, slot.xy)
         dirs = sorted((np.array([np.cos(t), np.sin(t)]) for t in np.arange(0, 2 * np.pi, np.pi / 6)), key=lambda d: -float(d @ inward))
-        for d in dirs:
-            for mm in (ROOM_PUSH_MM, ROOM_PUSH_MM / 2):
-                plan = self._push_plan("slot", d, mm, say=False)
-                if plan is None or self._push_why("slot", plan):
+        for onto_rope, d in [(o, d) for o in (False, True) for d in dirs]:  # the tips onto the rope only if nothing else fits
+            # the push line beside the centre too, the closed tips (14 mm) still on the slot's back face (prim_44: the
+            # pan against one side of it); an off-centre push turns it a little, the look afterwards sees where it went
+            w = float(np.ptp((np.asarray(slot.footprint_xy) - slot.xy) @ np.array([-d[1], d[0]]))) / cf.MM
+            for mm, off in [(mm, off) for off in (0.0, 3.0, -3.0, 6.0, -6.0, 9.0, -9.0) if abs(off) <= w / 2 - 4 for mm in (ROOM_PUSH_MM, ROOM_PUSH_MM / 2)]:
+                plan = self._push_plan("slot", d, mm, say=False, onto_rope=onto_rope, offset_mm=off)
+                if plan is None or self._push_why("slot", plan, onto_rope=onto_rope):
                     continue
                 v, moved = d * mm * cf.MM, dict(states)
                 for n in ("slot", cube):
@@ -951,8 +967,9 @@ class Primitives:
                 finally:
                     self.env.states = states
                 if fits:
-                    print(f"{cube}: making room, pushing the slot {mm:.1f} mm at {np.degrees(np.arctan2(d[1], d[0])):.0f} deg", flush=True)
-                    return self.push("slot", d, mm)
+                    print(f"{cube}: making room, pushing the slot {mm:.1f} mm at {np.degrees(np.arctan2(d[1], d[0])):.0f} deg"
+                          f"{f', {off:+.0f} mm beside its centre' if off else ''}{', the tips onto the rope' if onto_rope else ''}", flush=True)
+                    return self.push("slot", d, mm, onto_rope=onto_rope, offset_mm=off) if onto_rope or off else self.push("slot", d, mm)
         return False
 
     def _notch_push(self, cube: str, ways: list | None = None):
