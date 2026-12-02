@@ -88,8 +88,11 @@ SLOT_TOP_MM, SLOT_FLOOR_MM = 16.0, 5.0  # Slot.stl (stored upside down): walls' 
 # the slot's base under the notch (prim_19: tip below 5 mm), z 0.27 passed over the cube (prim_18: above 15 mm,
 # where the table + 3 mm says 10.5). 0.15 is in the middle: table + 2.5 mm gives 7 mm, and if the arm stops higher
 # when lowered from above, as 0.27 suggests, there are 8 mm to spare before it misses.
-# ponytail: one guess between two failures; measure the open tips at 0.1 to 0.3 if 0.15 misses too
-NOTCH_PUSH_Z = 0.15
+# 0.15 met the cube low (prim_41/42, side view: tip near the notch floor): the cube slid, yawed, wedged between the
+# walls and dragged the slot 12 and 17 mm. Kei (2026-12-02): push higher, so the cube tips over the open end and rolls
+# off instead of sliding. 0.21: halfway to 0.27, which passed over the cube.
+# ponytail: one guess between two results; 0.18 if 0.21 passes over the cube, 0.24 if it still slides
+NOTCH_PUSH_Z = 0.21
 NOTCH_PUSH_PAST_MM = 8.0   # the push ends with the cube's back face this far past the slot's side (2 mm left it on
                            # the edge, prim_20)
 NOTCH_ROOM_ROUNDS = 2  # cube out of the slot by pushing: objects moved out of the tips' way first, one a round
