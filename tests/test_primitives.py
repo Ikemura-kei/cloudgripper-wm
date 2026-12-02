@@ -691,3 +691,18 @@ def test_cube_pushed_out_of_the_notch_after_making_room(prim):
     labels = [l for l, _ in prim.log]
     assert labels.index("push cube_white: push") < labels.index("cube_blue out of slot (push): push")
     assert _gap_mm(prim.scene["cube_white"].footprint_xy, prim.scene["slot"].footprint_xy) > cf.CONTACT_MM + 1
+
+
+def test_notch_push_holds_the_cube(prim):
+    """prim_38 (robot, 2026-12-02): with the arm low beside the slot the top view read the cube out of the notch, the
+    filter counted the slot 10 mm larger, and the last step down was refused. From behind the cube on, the filter takes
+    it as held (as cube_off_pan), and lets it go afterwards."""
+    rr = _follow(prim)
+    sc = rr.load_scene(Path(__file__).parent / "data/scenes/prim37_rope_beside_slot.npz")
+    del sc["rope"]
+    prim.scene.clear(); prim.scene.update(sc)
+    assert not isinstance(prim._notch_push("cube_blue"), str)
+    flip = lambda b, t: (any("behind it" in l for l, _ in prim.log) and setattr(prim.scene["cube_blue"], "in_notch", False), prim.scene)[1]
+    prim.env._tracker.step = flip
+    prim.cube_out_of_slot("cube_blue", "push")
+    assert ("cube_blue out of slot (push): push", False) in prim.log and prim.env.held == []

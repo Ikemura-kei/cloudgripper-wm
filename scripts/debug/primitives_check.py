@@ -25,8 +25,9 @@ home, open, then the park):
 
 Every move is sent as delta actions within PLAY_MAX_DELTA (x, y 0.1, height 0.25, rotation 0.25, gripper 0.75 per
 step). A window shows both views with the masks, the tips and each move's verdict. Watch it: Ctrl-C in the terminal stops
-after the move in progress (the arm stays where it is). DIR gets check.mp4 and blocked.jsonl; the final pose is saved
-for teleop_filter.py. --mock runs the same without robot or GPU on a made-up scene, to test a command line."""
+after the move in progress (the arm stays where it is). DIR gets check.mp4, blocked.jsonl and states/NNNN.npz (the
+tracker's states after each step, as the filter judged the next one; video frame NNNN; scene_tracker.load_states);
+the final pose is saved for teleop_filter.py. --mock runs the same without robot or GPU on a made-up scene, to test a command line."""
 import argparse
 import sys
 import time
@@ -81,8 +82,16 @@ view = SessionView(env, out, window=not a.mock)
 t0 = time.time()
 try:
     env.reset()
-    prim = Primitives(env, on_step=view.show)
     from cloudgripper_wm.perception.scene_tracker import save_states  # here: that module loads torch
+    steps, n_step = out / "states", iter(range(10 ** 6))
+    steps.mkdir(exist_ok=True)
+
+    def on_step(label, blocked):  # prim_38: a step was refused on a reading no saved scene held
+        view.show(label, blocked)
+        if not a.mock:
+            save_states(steps / f"{next(n_step):04d}.npz", env.states)
+
+    prim = Primitives(env, on_step=on_step)
     for i, ((name, args), spec) in enumerate(zip(todo, a.primitives)):
         if not a.mock:  # the scene as the primitive starts: replays a refusal offline (load_states)
             save_states(out / f"scene_{i:02d}_{name}.npz", env.states)

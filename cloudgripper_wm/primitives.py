@@ -944,9 +944,20 @@ class Primitives:
                 print(f"{cube} out of slot (push): {plan}, not tried", flush=True)
                 return False
             p0, p2, rot, z = plan
-            ok = self._run(f"{cube} out of slot (push)", [("up", dict(z=1.0)), ("open", dict(grip=self.open)), ("turn", dict(rot=rot)),
-                                                            ("behind it", dict(x=p0[0], y=p0[1])), ("down", dict(z=z)),
-                                                            ("push", dict(x=p2[0], y=p2[1])), ("up", dict(z=1.0))])
+            name = f"{cube} out of slot (push)"
+            ok = self._run(name, [("up", dict(z=1.0)), ("open", dict(grip=self.open)), ("turn", dict(rot=rot)), ("behind it", dict(x=p0[0], y=p0[1]))])
+            if ok:
+                # from here the tip acts on the cube: the filter takes it as held, as in cube_off_pan (the plan was
+                # checked from the park, where nothing hides it). prim_38: with the arm low beside the slot the top
+                # view read the cube out of the notch, the slot counted 10 mm larger, and the last step down was refused
+                self.env.held = [cube]
+                try:
+                    ok = self.goto(f"{name}: down", z=z) and self.goto(f"{name}: push", x=p2[0], y=p2[1])
+                finally:
+                    self.env.held = []
+                if not ok:
+                    self._give_up(name)
+                ok = ok and self.goto(f"{name}: up", z=1.0)
         elif way == "drop":
             ok = self.grasp("slot") and self.place(self._free_spot("slot"), tip_mm=cf.tip_mm(1.0))
         elif way == "swing":
