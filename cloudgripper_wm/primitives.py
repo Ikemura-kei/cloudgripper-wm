@@ -549,7 +549,7 @@ class Primitives:
                                   lambda n=n, s=s: any(self._lower(*sp).allowed for sp in self._grasp_spots(n, s, lift=True))))
             for label, v, run, fits in moves:
                 moved = fp + v
-                if self._skip(label) or (n != "rope" and not inside(moved)) \
+                if self._skip(label) or (n != "rope" and not inside(moved) and self._edge_mm(n, SimpleNamespace(footprint_xy=moved)) < self._edge_mm(n, s)) \
                         or (base_fp is not None and _gap_mm(moved, base_fp) <= cf.CONTACT_MM + 1):
                     continue
                 out = [b for f, b, mm in ways if n in b and min(_gap_mm(p, moved) for p in f) > mm]
@@ -1011,6 +1011,11 @@ class Primitives:
                             and _gap_mm(slot.footprint_xy, o.footprint_xy) <= cf.CONTACT_MM + 1]
                 if "against the frame" in v.reason and "slot" in v.reason and touching:
                     ways.append(([np.asarray(slot.footprint_xy)], f"blocked: the slot touches {', '.join(touching)}", cf.CONTACT_MM + 1 + UNBLOCK_MARGIN_MM))
+                    # ... and what the chain reaches beyond them (prim_45: the blue cube behind the pan, in the corner)
+                    if m := re.search(r"pushes ([\w, ]+) with \w+ against the frame", v.reason):
+                        beyond = [n for n in m.group(1).split(", ") if n not in ("slot", cube, *touching) and self.env.states.get(n) is not None]
+                        for n in beyond:
+                            ways.append(([np.asarray(slot.footprint_xy)], f"blocked: the slot touches {n}", cf.CONTACT_MM + 1 + UNBLOCK_MARGIN_MM))
             reason = v.reason if not v.allowed else "outside the arm's range"
         return f"no room for the tips ({reason})"
 

@@ -811,3 +811,15 @@ def test_boxed_slot_cube_pushed_over_the_pan(prim, monkeypatch):
     xy = np.array(prim.scene["slot"].xy)
     assert prim._slot_room("cube_white") and np.linalg.norm(prim.scene["slot"].xy - xy) > 10 * cf.MM
     assert not isinstance(prim._notch_push("cube_white"), str)
+
+
+def test_notch_push_after_clearing_a_corner_cluster(prim):
+    """prim_45's end (2026-12-02): slot, pan, blue cube and rope touch near a corner; every notch push would take the
+    slot and the rest against the frame. Kei: clear the neighbours first. The blue cube goes, the slot is pushed into
+    room (the tips onto the rope), then the cube is pushed."""
+    rr = _follow(prim)
+    prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim45_corner_cluster.npz"))
+    assert isinstance(prim._notch_push("cube_white"), str)
+    prim.cube_out_of_slot("cube_white", "push")
+    labels = [l for l, _ in prim.log]
+    assert any(l.startswith("push cube_blue") for l in labels) and "cube_white out of slot (push): push" in labels
