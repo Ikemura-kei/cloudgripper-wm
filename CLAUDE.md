@@ -802,7 +802,11 @@ The gripper takes only `GRIP_LEVELS` (Kei, 2026-12-03): 0.1 closed, 0.45 rope gr
   springs back); play draws a drag, or a twist and then the drag. Every rope move (drag, twist, `rope_onto_slot`,
   `rope_off_slot`) is refused when the rope, moved as one piece with the grasp point, would end more than
   `ROPE_ON_FRAME_MM` (10 mm) onto the frame, or farther onto it than now (Kei, 2026-12-02: on the frame is fine, not
-  that far; prim_40 carried it 24 mm onto it). The gripper opens only to `ROPE_OPEN` (0.45, ~13 mm between the tips)
+  that far; prim_40 carried it 24 mm onto it). Nor when all of it would end within `ROPE_KEEP_MM` (20 mm) of the frame, nearer than now (play_4
+  episode 18, 2026-12-03: carried off the slot to lie along the frame, 1 to 14 mm from it: no grasp fit anywhere, the
+  tips cannot pass over the 6.25 mm frame low enough to pinch the 8 mm rope, and nothing moved it again). A rope
+  already stuck like that (within 20 mm, no grasp spot) is a scene-check problem ("no grasp spot", play goes on); the reset then uses `rope_press_drag` (closed tips turned along the rope, pressed onto it at the lowest
+  height, dragged `ROPE_PRESS_MM` 20 mm towards the centre; offline only, untested on the robot as of 2026-12-03). The gripper opens only to `ROPE_OPEN` (0.45, ~13 mm between the tips)
   for the rope: fully open, the far tip came down on the pan or slot beside it (play_1 episode 9). Closed across the
   rope at the glass, the rope counts as held (the filter's clamp test misses it: its mask breaks up under the fingers;
   episode 7 the gripper rose with the rope in it). `away_from=(x, y)`: the spot nearest that point, dragged away from

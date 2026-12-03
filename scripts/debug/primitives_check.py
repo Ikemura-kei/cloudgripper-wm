@@ -22,8 +22,9 @@ home, open, then the park):
   cube_off_pan:cube_white        push it off the pan onto free glass (or cube_off_pan:cube_white:1,0 along (1, 0))
   rope_onto_slot:0               grasp the rope where it is nearest the slot, raise it, let it go over the slot
   rope_off_slot:0                grasp it there, raise it, carry it 30 mm away from the slot, put it down
+  rope_press_drag[:20]           closed tips along the rope, pressed onto it, dragged 20 mm towards the centre
 
-Every move is sent as delta actions within PLAY_MAX_DELTA (x, y 0.1, height 0.25, rotation 0.25, gripper 0.75 per
+Every move is sent as delta actions within PLAY_MAX_DELTA (x, y 0.1, height 0.25, rotation 0.25, gripper 0.9 per
 step). A window shows both views with the masks, the tips and each move's verdict. Watch it: Ctrl-C in the terminal stops
 after the move in progress (the arm stays where it is). DIR gets check.mp4, blocked.jsonl and states/NNNN.npz (the
 tracker's states after each step, as the filter judged the next one; video frame NNNN; scene_tracker.load_states);
@@ -65,7 +66,7 @@ def parse(spec):
 assert parse("push:pan:1,0:30") == ("push", ["pan", (1.0, 0.0), 30.0]) and parse("rope_drag:0:0.1,0") == ("rope_drag", [0, (0.1, 0.0)])
 todo = [parse(s) for s in a.primitives]
 unknown = [n for n, _ in todo if n not in ("scene_check", "reset_objects", "slide", "push", "pick_place", "cube_into_slot", "cube_out_of_slot", "rope_drag",
-                                         "cube_onto_pan", "cube_off_pan", "rope_onto_slot", "rope_off_slot")]
+                                         "cube_onto_pan", "cube_off_pan", "rope_onto_slot", "rope_off_slot", "rope_press_drag")]
 if unknown:
     sys.exit(f"unknown primitive(s): {unknown}")
 

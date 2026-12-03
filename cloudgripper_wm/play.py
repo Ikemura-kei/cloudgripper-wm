@@ -153,7 +153,7 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
                 save_scene(f"ep_{ep:05d}_after")
             # only what needs a person stops it: an object missing or off the glass. One left near the frame is logged
             # and play goes on (Kei, 2026-11-27: play_1 stopped on the pan 9 mm from the frame, limit 10)
-            hard = [p for p in problems if "mm from the frame" not in p]
+            hard = [p for p in problems if "mm from the frame" not in p and "no grasp spot" not in p]  # the rope stuck: play goes on
             if hard:
                 return stop("scene not fit after a reset: " + "; ".join(hard))
         rec.start(ep)

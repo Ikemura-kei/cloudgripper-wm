@@ -877,3 +877,22 @@ def test_gripper_levels_only(prim):
         prim.u._gripper_range = (0.1, 1.0)
         assert prim.goto("level", grip=g) and len(prim.log) - n <= 1
         assert np.isclose(u._target_pos[4], GRIP_LEVELS, atol=1e-4).any()
+
+
+def test_rope_move_keeps_a_grasp_spot(prim):
+    """play_4 episode 18 (2026-12-03): rope_off_slot left the rope along the frame with no grasp spot anywhere on it,
+    and nothing moved it again. A rope move that leaves all of it within ROPE_KEEP_MM of the frame, nearer than now, is
+    refused; the scene check names a stuck rope and the reset presses and drags it in."""
+    import importlib.util
+    from pathlib import Path
+    here = Path(__file__).parent
+    spec = importlib.util.spec_from_file_location("reset_replay", here.parent / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    prim.scene.update(rr.load_scene(here / "data/reset_scenes/play4_ep23_rope_frame.npz"))
+    assert prim.goto("test: a step", x=0.4)  # the fixture wants at least one step sent
+    assert isinstance(prim._rope_spot(0), list)  # as it lay
+    p = np.asarray(prim.scene["rope"].footprint_xy).mean(0)
+    inward = np.subtract((0.44, 0.45), p) / np.linalg.norm(np.subtract((0.44, 0.45), p))
+    assert not prim._rope_off_frame(p, -inward * 3 * cf.MM)  # closer to the frame, still no spot: refused
+    assert prim._rope_off_frame(p, inward * 25 * cf.MM)  # 25 mm in: a spot again

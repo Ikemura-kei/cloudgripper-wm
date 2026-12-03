@@ -62,11 +62,11 @@ def follow(p: Primitives, scene: dict) -> None:
     def step_(label, blocked):
         if step:
             step(label, blocked)
-        if blocked or not label.startswith("rope drag"):
+        if blocked or not label.startswith(("rope drag", "rope press")):
             return
-        if label == "rope drag: close":
+        if label in ("rope drag: close", "rope press: down"):
             clamp["at"] = p.u._target_pos[:2].copy()
-        elif label.endswith("let go") and "at" in clamp and "rope" in scene:
+        elif label.endswith(("let go", "rope press: up")) and "at" in clamp and "rope" in scene:
             move("rope", p.u._target_pos[:2] - clamp.pop("at"))
     p.on_step = step_
 

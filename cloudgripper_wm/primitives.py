@@ -75,6 +75,8 @@ ROPE_GRASP_WAYS = ((0, ROPE_OPEN), (0, 0.6), (15, ROPE_OPEN), (-15, ROPE_OPEN), 
                   # square across the rope, deg; opening), in this order: turned, the tips stand closer to the rope and
                   # need more room (2026-12-01, the turns that fitted prim_33/34's scenes); 0.6 (was 0.55, GRIP_LEVELS; ~15.5 mm between the
                   # tips) for a rope tracked wider than ~7 mm, which with ROPE_JITTER_MM no longer fits at ROPE_OPEN
+ROPE_KEEP_MM = 20.0  # rope moves: some part of the rope stays this far from the frame (play_4: 14 mm left no grasp spot)
+ROPE_PRESS_MM = 20.0  # rope press-drag (`rope_press_drag`): how far the pressed part is dragged towards CENTRE
 ROPE_ON_FRAME_MM = 10.0  # rope moves: how far onto the frame the rope may end, moved as one piece (`_rope_off_frame`;
                          # Kei, 2026-12-02: on the frame is fine, just not that far; prim_40's carry: 24 mm). First guess
 ROPE_JITTER_MM = 0.5  # rope grasp: a spot is taken only if it fits with the rope's outline grown this much (one cell of
@@ -606,6 +608,9 @@ class Primitives:
         inward = np.subtract(CENTRE, s.xy) / max(np.linalg.norm(np.subtract(CENTRE, s.xy)), 1e-9)
         mm = max(10.0, EDGE_MM + 10 - edge)
         if name == "rope":
+            if isinstance(self._rope_spot(0), list):  # no grasp anywhere: pressed and dragged in (play_4 episode 18)
+                label = "reset: pressing the rope and dragging it in"
+                return not self._skip(label) and self._did(label, self.rope_press_drag)
             for end in (0, 1):
                 label = f"reset: dragging the rope {mm:.0f} mm in from end {end}"
                 if not self._skip(label):
@@ -703,6 +708,9 @@ class Primitives:
                 edge = self._edge_mm(name, s)
                 if edge < EDGE_MM:
                     problems.append(f"{name}: {edge:.0f} mm from the frame (needs {EDGE_MM:.0f})")
+                elif name == "rope" and edge < ROPE_KEEP_MM and not problems and isinstance(spot := self._rope_spot(0), list) \
+                        and self._rope_room(spot, 0) is None:
+                    problems.append("rope: no grasp spot anywhere along it")  # play_4 episode 18: along the frame
         return problems
 
     def _random_spot(self, name: str, rng) -> np.ndarray | None:
@@ -1387,7 +1395,47 @@ class Primitives:
         ponytail: the rope moves as one piece in this; really the far part trails or swings round, so it errs both ways"""
         near = lambda fp: self._edge_mm("", SimpleNamespace(footprint_xy=fp))  # its nearest point (the rope's own reading is its farthest)
         now = near(self.env.states["rope"].footprint_xy)  # "no farther" spares the outline's jitter: a rope lying across
-        return near(self._rope_moved(p, delta, turn)) >= min(-ROPE_ON_FRAME_MM, now - ROPE_JITTER_MM)  # the glass touches both sides
+        moved = self._rope_moved(p, delta, turn)
+        if near(moved) < min(-ROPE_ON_FRAME_MM, now - ROPE_JITTER_MM):  # the glass touches both sides
+            return False
+        # nor all of it along the frame (play_4 episode 18, 2026-12-03: carried off the slot to lie along the frame, 1
+        # to 14 mm from it; no grasp fit anywhere on it and nothing moved it again: the tips cannot pass over the 6.25
+        # mm frame low enough to pinch the 8 mm rope): its farthest point stays ROPE_KEEP_MM in, or no nearer than now
+        far = lambda fp: self._edge_mm("rope", SimpleNamespace(footprint_xy=fp))
+        return far(moved) >= min(ROPE_KEEP_MM, far(self.env.states["rope"].footprint_xy))
+
+    def rope_press_drag(self, mm: float = ROPE_PRESS_MM) -> bool:
+        """For a rope no grasp fits anywhere along (play_4 episode 18, 2026-12-03: along the frame, 1 to 14 mm from it):
+        the closed tips, turned to lie along the rope, come down onto it (at the lowest height the tips are 6 mm up and
+        press the 8 mm rope 2 mm into the glass; `soft`) and drag it `mm` towards CENTRE, then rise. Tried at the
+        spots along the rope farthest from the frame first, the first whose way down and drag the filter allows.
+
+        ponytail: friction untested on the robot (2026-12-03); if the tips slide over the rope, nothing lower is
+        possible (height 0 is the lowest)"""
+        s = self._on_glass("rope")
+        if s is None:
+            return False
+        others = [o.footprint_xy for n, o in self.env.states.items() if n != "rope" and getattr(o, "footprint_xy", None) is not None]
+        x0, y0, x1, y1 = cf.GLASS
+        spots = sorted(_rope_path(s.footprint_xy, 0, others), key=lambda sp: -min(sp[1][0] - x0, x1 - sp[1][0], sp[1][1] - y0, y1 - sp[1][1]))
+        (ax, bx), (ay, by) = self.u._x_range, self.u._y_range
+        for k, c, along in spots:
+            rot = cf.rot_for(along)  # the tips in a line along the rope
+            d = np.subtract(CENTRE, c) / max(np.linalg.norm(np.subtract(CENTRE, c)), 1e-9)
+            over = [*self._cmd(c, rot).values(), 1.0, rot, self.closed]
+            down, end = [*over[:2], 0.0, rot, self.closed], [*self._cmd(c + d * mm * cf.MM, rot).values(), 0.0, rot, self.closed]
+            if not all(ax <= v[0] <= bx and ay <= v[1] <= by for v in (over, end)):
+                continue
+            if cf.check(over, down, self.env.states, soft=("rope",)).allowed and cf.check(down, end, self.env.states, soft=("rope",), ignore=("rope",)).allowed:
+                ok = self._run("rope press", [("up", dict(z=1.0)), ("close", dict(grip=self.closed)), ("turn", dict(rot=rot)), ("over it", self._cmd(c, rot))])
+                self.env.soft, self.env.ignore = ("rope",), ("rope",)
+                try:
+                    ok = ok and self._run("rope press", [("down", dict(z=0.0)), ("drag", self._cmd(c + d * mm * cf.MM, rot))])
+                finally:
+                    self.env.soft, self.env.ignore = (), ()
+                return self.goto("rope press: up", z=1.0) and ok
+        print("rope press: no spot along the rope where the closed tips may come down and drag it in, not tried", flush=True)
+        return False
 
     def _rope_grasp(self, label: str, p, rot: float, k: float, grip: float = ROPE_OPEN) -> bool:
         """Open to `grip`, come down across the rope at `p` and close on it (held from then on)."""
