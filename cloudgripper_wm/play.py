@@ -121,6 +121,9 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
 
     def self_checked(tag: str) -> bool:
         n = len(list((out / "self_checks").glob("*_a"))) if (out / "self_checks").exists() else 0
+        # parked, look again first (play_4 episode 60, 2026-12-03: the white cube, lost from below under a slot push,
+        # stayed "stacked on the slot", 26 mm tall, and the filter blocked the self-check's first move twice)
+        prim.scene_check()
         for attempt in "ab":
             status, lines = check(prim, out=out / "self_checks" / f"{n:03d}_{attempt}")  # by name: the 2nd parameter is the reference
             log("self_check", tag=tag, attempt=attempt, status=status, report=lines)
