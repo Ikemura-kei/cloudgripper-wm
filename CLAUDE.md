@@ -811,7 +811,7 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   centre first) that fits and leaves a spot with its outline moved (Kei, 2026-11-27: the slot beside the rope in
   play_1). In play_1's end layouts the slot is pushed 25 mm about along its length, from over the rope.
 - `cube_out_of_slot(cube, way)`: push (one open tip, 5 mm across the 13.5 mm notch, goes along it at height command
-  0.15 and pushes the cube out of the end facing the glass centre; z 0 hit the slot's base, z 0.27 passed over the
+  `NOTCH_PUSH_Z` (0.18 since 2026-12-03) and pushes the cube out of the end facing the glass centre; z 0 hit the slot's base, z 0.27 passed over the
   cube; open tips sit 2 to 3 mm above the closed-tip heights in `Z_TO_TIP_MM`), drop, swing or grasp. Slot.stl is stored upside
   down: the notch floor is 5 mm up and a seated cube's top (15 mm) is below the walls (16 mm). Then the
   arm goes home and `look_again()` (the wrapper's refresh) says whether the cube is on the glass: a step alone keeps

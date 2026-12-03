@@ -364,9 +364,15 @@ def test_cube_out_of_slot(prim, way):
     # tried NOTCH_PUSH_TRIES times)
     plans, plan = [], prim._notch_push
     prim._notch_push = lambda c, ways=None: (plans.append(c), plan(c, ways))[1]
+    # prim_49: lifted out, the slot was taken as held, and place's drop check used an earlier grasp's lift
+    checks, still = [], prim._still_held
+    prim._still_held = lambda label: (checks.append((list(prim.env.held), prim._lifted)), still(label))[1]
+    prim._lifted = ("from an earlier grasp", None)
     assert not prim.cube_out_of_slot("cube_blue", way) and prim.log[-1][0] == "cube_blue out of slot: to the park to look"
     assert len(plans) == (NOTCH_PUSH_TRIES if way == "push" else 0)
     assert any("(grasp)" in l for l, _ in prim.log) == (way in ("push", "grasp"))  # still in after the pushes: lifted out
+    if way in ("push", "grasp"):
+        assert checks and checks[0][0] == ["cube_blue"] and checks[0][1][0] != "from an earlier grasp"
     prim._notch_push = plan
     assert not any(b for _, b in prim.log), [l for l, b in prim.log if b]  # nothing blocked
     # looking again from home finds it on the glass: done

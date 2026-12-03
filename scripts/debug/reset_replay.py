@@ -24,7 +24,7 @@ from cloudgripper_wm.envs.cloudgripper_env import CloudGripperEnv
 from cloudgripper_wm.envs.constants import PLAY_MAX_DELTA
 from cloudgripper_wm.envs.filtered_wrapper import FilteredCloudGripperWrapper
 from cloudgripper_wm.envs.robot_pool import RobotPool
-from cloudgripper_wm.primitives import Primitives
+from cloudgripper_wm.primitives import CUBE_MM, Primitives
 
 
 def load_scene(path) -> dict:
@@ -49,7 +49,11 @@ def follow(p: Primitives, scene: dict) -> None:
     def place_(xy, tip_mm=None):
         held = [n for n in p.env.held if n in scene]
         ok = place(xy, tip_mm)
-        if ok and held:
+        if ok and held and scene[held[0]].xy is None:  # lifted out of the slot's notch: now on the glass at xy
+            s = scene[held[0]]
+            s.status, s.on, s.xy = "on_glass", None, np.asarray(xy, float)
+            s.footprint_xy = s.xy + np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * CUBE_MM / 2 * cf.MM
+        elif ok and held:
             move(held[0], np.subtract(xy, scene[held[0]].xy))
         return ok
     p.place = place_

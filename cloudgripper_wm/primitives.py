@@ -91,8 +91,9 @@ SLOT_TOP_MM, SLOT_FLOOR_MM = 16.0, 5.0  # Slot.stl (stored upside down): walls' 
 # 0.15 met the cube low (prim_41/42, side view: tip near the notch floor): the cube slid, yawed, wedged between the
 # walls and dragged the slot 12 and 17 mm. Kei (2026-12-02): push higher, so the cube tips over the open end and rolls
 # off instead of sliding. 0.21: halfway to 0.27, which passed over the cube.
-# ponytail: one guess between two results; 0.18 if 0.21 passes over the cube, 0.24 if it still slides
-NOTCH_PUSH_Z = 0.21
+# 0.21 stayed above the cube's middle: prim_49 (2026-12-03), two pushes, the cube still in the notch (Kei: a bit lower).
+# ponytail: one guess between two results (0.15 wedged, 0.21 too high); tip_heights.py measures the real height
+NOTCH_PUSH_Z = 0.18
 # ... and higher when the tip cannot come down at NOTCH_PUSH_Z beside the slot (Kei, 2026-12-02: over the frame or the
 # pan, a bit above their height, it still meets the cube). Tried 0.27 and 0.33 (by the closed-tip table 7.6 and 9.1 mm):
 # 0.33 passed over the cube (prim_47, side view: the tip at the slot's top), as 0.27 did in prim_18; 0.21 meets it.
@@ -1106,9 +1107,12 @@ class Primitives:
                 ok = ok and self._run(label, [("down", dict(z=z_for_tip(SLOT_FLOOR_MM + 2.5)))])
             finally:
                 self.env.soft = ()
-            ok = ok and self._run(label, [("close", dict(grip=self.closed)), ("lift", dict(z=1.0))])
-            # ponytail: the filter takes the slot, not the cube, as clamped (the cube has no outline of its own up
-            # there); harmless here, the slot is only "held" until the cube is let go
+            ok = ok and self._run(label, [("close", dict(grip=self.closed))])
+            if ok:  # the filter's clamp test names the slot (its outline is round the tips); the cube is what they hold.
+                self.env.held = [cube]  # prim_49: "holding slot", and place's drop check then found the slot left behind
+            ok = ok and self._run(label, [("lift", dict(z=1.0))])
+            if ok:  # for place's drop check (grasp() sets it; left from an earlier grasp it compared the wrong place)
+                self._lifted = (self._top_c(cube), np.array(self.u._target_pos[:2], float))
             ok = ok and self.place(self._free_spot(cube))
         else:
             raise ValueError(f"way must be push, drop, swing or grasp, not {way!r}")
