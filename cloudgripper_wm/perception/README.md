@@ -153,6 +153,10 @@ the pan is good to about half a cube and its angle is not estimated; it is not a
   something else: it is dropped, with the cube's base track (play_4 episode 13, 2026-12-03: the white cube's base mask
   jumped onto the blue cube held in the gripper, the white cube read as "on_glass" there, was grasped at that spot twice,
   then went "unaccounted" and stopped the collection). Tested on made-up masks only, not replayed through SAM.
+- The same for a cube stacked on anything else (the pan): gone from the top view while what it sits on is still seen
+  from below, it stays stacked there and moves with that object's base-view mask (play_4 episode 45, 2026-12-03: the
+  white cube on the pan, hidden by the arm lifting the blue cube out of the slot in front; "unaccounted" blocked every
+  move and stopped the collection). A cube lifted off by a grasp also reads as still there until the top view sees it.
 - A cube seen from above only is "stacked" on the object its top-view outline touches most, except that one inside
   the slot's outline (`IN_NOTCH_FRAC`) is in the slot (play_2 episode 3, 2026-12-02: a cube in the notch, the pan right
   in front of the slot in the top view, read as on the pan).

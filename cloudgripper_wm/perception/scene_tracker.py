@@ -604,6 +604,7 @@ class SceneTracker:
         rope_over_slot = "rope" in top_seen and "slot" in top_seen and (top_seen["rope"] & cv2.dilate(
             cv2.fillConvexPoly(np.zeros(top_seen["slot"].shape, np.uint8), cv2.convexHull(np.argwhere(top_seen["slot"])[:, ::-1]), 1),
             np.ones((2 * ROPE_OVER_SLOT_PX + 1,) * 2, np.uint8)).astype(bool)).sum() >= AREA_PX["cube"][1] / 3
+        was_base = {n: getattr(o, "mask_base", None) for n, o in self.states.items()}  # last picture's, for what moves under a hidden cube
         for name in INVENTORY:
             mb, mt = self.base.masks.get(name), self.top.masks.get(name)
             kind = name.split("_")[0]
@@ -692,6 +693,19 @@ class SceneTracker:
                     s.inferred_px = tuple(inner[np.linalg.norm(inner - p, axis=1).argmin()].astype(float)) if len(inner) else tuple(p)
                 else:
                     s.inferred_px = tuple(b[0])
+                s.inferred_xy = tuple(float(v) for v in self._px_to_xy([s.inferred_px])[0])
+            under, before = (self.base.masks.get(prev.on), was_base.get(prev.on)) if prev is not None and prev.on else (None, None)
+            if s.status == "unaccounted" and name.startswith("cube") and name not in top_seen and prev.status == "stacked" \
+                    and prev.inferred_px is not None and under is not None and under.any() and before is not None and before.any():
+                # stacked a moment ago, now gone from the top view, and what it sits on still seen from below (which
+                # hides it there): the arm over it hides it from above. It stays on that object and moves with it
+                # (play_4 episode 45, 2026-12-03: the white cube on the pan, the blue cube lifted out of the slot in
+                # front of it; "unaccounted" blocked every move, the carry and the let-go, and stopped the collection).
+                # The notch's own rule above does the same for a seated cube. ponytail: a cube lifted off it by a grasp
+                # also reads as still there until the top view sees it again
+                shift = np.argwhere(under).mean(0)[::-1] - np.argwhere(before).mean(0)[::-1]
+                s.status, s.on, s.in_notch = "stacked", prev.on, getattr(prev, "in_notch", False)
+                s.inferred_px, s.inferred_angle_deg = tuple(float(v) for v in np.add(prev.inferred_px, shift)), prev.inferred_angle_deg
                 s.inferred_xy = tuple(float(v) for v in self._px_to_xy([s.inferred_px])[0])
             if s.status == "unaccounted" and name.startswith("cube") and name not in top_seen and rope_over_slot and ms is not None \
                     and ms.any() and not any(getattr(self.states.get(c), "in_notch", False) for c in INVENTORY if c.startswith("cube") and c != name):

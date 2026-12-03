@@ -168,6 +168,35 @@ def test_seated_cube_ignores_a_base_view_lookalike():
     assert tr._update()["cube_white"].status == "on_glass"
 
 
+def test_cube_on_the_pan_hidden_from_above_stays():
+    """play_4 episode 45 (2026-12-03): the white cube on the pan; lifting the blue cube out of the slot in front of it,
+    the arm hid it from above (the pan hides it from below) and it became "unaccounted", which blocked every move.
+    While the pan is seen from below it stays on the pan and moves with it."""
+    from types import SimpleNamespace
+    tr = st.SceneTracker.__new__(st.SceneTracker)
+    tr.base, tr.top = SimpleNamespace(masks={}), SimpleNamespace(masks={})
+    tr._top_sat, tr._top_hsv, tr.H = None, np.zeros((720, 1280, 3), np.uint8), np.eye(3)
+    tr._px_to_xy = lambda pts: np.asarray(pts, float).reshape(-1, 2) / 1000
+    tr.states = {n: st.ObjectState(n, "unaccounted") for n in st.INVENTORY}
+
+    def sq(shape, y, x, h, w=None):
+        m = np.zeros(shape, bool)
+        m[y:y + h, x:x + (w or h)] = True
+        return m
+    tr.base.masks["pan"] = sq((480, 640), 200, 300, 70)
+    tr.top.masks.update(pan=sq((720, 1280), 400, 560, 60, 110), cube_white=sq((720, 1280), 370, 590, 40))
+    s0 = tr._update()["cube_white"]
+    assert s0.status == "stacked" and s0.on == "pan"
+    tr.top.masks.pop("cube_white")  # the arm over it
+    s1 = tr._update()["cube_white"]
+    assert s1.status == "stacked" and s1.on == "pan" and np.allclose(s1.inferred_xy, s0.inferred_xy)
+    tr.base.masks["pan"] = sq((480, 640), 230, 300, 70)  # the pan moved 30 px: the cube with it
+    s2 = tr._update()["cube_white"]
+    assert s2.status == "stacked" and np.isclose(s2.inferred_px[1], s0.inferred_px[1] + 30)
+    tr.base.masks["pan"] = np.zeros((480, 640), bool)  # the pan not seen either: nothing is assumed
+    assert tr._update()["cube_white"].status == "unaccounted"
+
+
 def test_handoff_updates_only_after_a_prompt():
     """play_1 episode 6: _handoff ended every step with a second status update of the same pictures, which believed a
     notch cube the first update had doubted; the slot grew by a cube and a push was refused."""
