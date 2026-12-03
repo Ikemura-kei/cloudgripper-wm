@@ -141,6 +141,33 @@ def test_cube_in_the_notch_hidden_from_above_stays():
     assert tr._update()["cube_blue"].status == "unaccounted"
 
 
+def test_seated_cube_ignores_a_base_view_lookalike():
+    """play_4 episode 13 (2026-12-03): the white cube sat in the notch; its base-view mask jumped onto the blue cube
+    held in the gripper and it became "on_glass" there. While the top view still has it inside the slot, it stays in
+    the notch and its base mask is dropped; once the top view has it out of the slot, the base view counts again."""
+    from types import SimpleNamespace
+    tr = st.SceneTracker.__new__(st.SceneTracker)
+    tr.base, tr.top = SimpleNamespace(masks={}), SimpleNamespace(masks={})
+    tr._top_sat, tr._top_hsv, tr.H = None, np.zeros((720, 1280, 3), np.uint8), np.eye(3)
+    tr._px_to_xy = lambda pts: np.asarray(pts, float).reshape(-1, 2) / 1000
+    tr.states = {n: st.ObjectState(n, "unaccounted") for n in st.INVENTORY}
+
+    def sq(shape, y, x, h, w=None):
+        m = np.zeros(shape, bool)
+        m[y:y + h, x:x + (w or h)] = True
+        return m
+    tr.base.masks["slot"] = sq((480, 640), 200, 300, 56, 86)
+    tr.top.masks.update(slot=sq((720, 1280), 360, 560, 80, 110), cube_white=sq((720, 1280), 380, 590, 40))
+    assert tr._update()["cube_white"].in_notch
+    tr.base.masks["cube_white"] = sq((480, 640), 100, 100, 32)  # a cube-like square elsewhere from below
+    s = tr._update()["cube_white"]
+    assert s.status == "stacked" and s.in_notch and "cube_white" not in tr.base.masks
+    tr.top.masks["cube_white"] = sq((720, 1280), 600, 900, 40)  # out of the slot in the top view (twice: doubt)
+    tr._update()
+    tr.base.masks["cube_white"] = sq((480, 640), 100, 100, 32)
+    assert tr._update()["cube_white"].status == "on_glass"
+
+
 def test_handoff_updates_only_after_a_prompt():
     """play_1 episode 6: _handoff ended every step with a second status update of the same pictures, which believed a
     notch cube the first update had doubted; the slot grew by a cube and a push was refused."""

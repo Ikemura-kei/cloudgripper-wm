@@ -611,6 +611,19 @@ class SceneTracker:
             full = 2000 if name == "rope" else RIGID[kind][0] * RIGID[kind][1]
             s = ObjectState(name, "unaccounted", height_mm=h, mask_base=mb, mask_top=mt)
             prev = self.states.get(name)
+            if (name.startswith("cube") and mb is not None and mb.any() and prev is not None and prev.status == "stacked"
+                    and prev.on == "slot" and getattr(prev, "in_notch", False) and name in top_seen and "slot" in top_seen
+                    and self._notch_share(name, top_seen) >= IN_NOTCH_FRAC):
+                # seated in the notch and still inside the slot in the top view, the only view that sees it there: what
+                # the base view calls this cube is something else (play_4 episode 13, 2026-12-03: the white cube's base
+                # mask jumped onto the blue cube held in the gripper, the white cube became "on_glass" there, was then
+                # grasped at that spot twice and finally "unaccounted", which stopped the collection). Its base track
+                # is dropped so that it cannot catch on anything again; a cube that leaves the notch is found as usual
+                mb = s.mask_base = None
+                if name in getattr(self.base, "ids", {}):
+                    self.base.remove(name)
+                else:
+                    self.base.masks.pop(name, None)
             ref = getattr(prev, "top_ref_mask", None)
             covered = ref is not None and name in top_seen and \
                 (mt & cv2.dilate(ref.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)).sum() >= HIDDEN_INSIDE * mt.sum()

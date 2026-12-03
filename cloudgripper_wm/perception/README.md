@@ -149,6 +149,10 @@ the pan is good to about half a cube and its angle is not estimated; it is not a
   one that sees at least `NOTCH_SEEN_FRAC` (0.6) of a whole cube; one that sees less keeps it in the notch however
   many come (play_1 episode 15, 2026-11-30: the park passed over the slot with most of the cube hidden, it read as
   lying on the slot, 26 mm, above the tips at the top height minus `CLEAR_MM`, and the filter held the arm there).
+  While the top view still has it inside the slot's outline (`IN_NOTCH_FRAC`), a base-view mask under its name is
+  something else: it is dropped, with the cube's base track (play_4 episode 13, 2026-12-03: the white cube's base mask
+  jumped onto the blue cube held in the gripper, the white cube read as "on_glass" there, was grasped at that spot twice,
+  then went "unaccounted" and stopped the collection). Tested on made-up masks only, not replayed through SAM.
 - A cube seen from above only is "stacked" on the object its top-view outline touches most, except that one inside
   the slot's outline (`IN_NOTCH_FRAC`) is in the slot (play_2 episode 3, 2026-12-02: a cube in the notch, the pan right
   in front of the slot in the top view, read as on the pan).
