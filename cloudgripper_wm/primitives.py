@@ -949,12 +949,13 @@ class Primitives:
         ways = []
         return not isinstance(self._notch_push(cube, ways), str) or any(_blockers(r, cube) and "slot" not in r for _, r, _ in ways)
 
-    def _slot_room(self, cube: str) -> bool:
-        """No notch push fits where the slot is: push the slot (the cube in its notch goes along, the tips at
-        PUSH_TIP_MM meet its base) ROOM_PUSH_MM or half that, in 12 directions, those towards the glass centre first,
-        to where one fits as predicted (slot and cube shifted), the first the filter allows (Kei, 2026-12-02: prim_44,
-        the pan and the rope at both notch ends). None fits: the same with the tips allowed onto the rope (Kei: no hand
-        moving things). True: pushed."""
+    def _slot_room(self, cube: str, way=None) -> bool:
+        """No notch push (or `way`: the lift-out plan) fits where the slot is: push the slot (the cube in its notch goes
+        along, the tips at PUSH_TIP_MM meet its base) ROOM_PUSH_MM or half that, in 12 directions, those towards the
+        glass centre first, to where one fits as predicted (slot and cube shifted), the first the filter allows (Kei,
+        2026-12-02: prim_44, the pan and the rope at both notch ends). None fits: the same with the tips allowed onto
+        the rope (Kei: no hand moving things). True: pushed."""
+        way = way or self._notch_push
         states, slot = self.env.states, self.env.states["slot"]
         inward = np.subtract(CENTRE, slot.xy)
         dirs = sorted((np.array([np.cos(t), np.sin(t)]) for t in np.arange(0, 2 * np.pi, np.pi / 6)), key=lambda d: -float(d @ inward))
@@ -974,7 +975,7 @@ class Primitives:
                             setattr(moved[n], k, np.asarray(getattr(moved[n], k), float) + v)
                 self.env.states = moved
                 try:
-                    fits = not isinstance(self._notch_push(cube), str)
+                    fits = not isinstance(way(cube), str)
                 finally:
                     self.env.states = states
                 if fits:
@@ -982,6 +983,23 @@ class Primitives:
                           f"{f', {off:+.0f} mm beside its centre' if off else ''}{', the tips onto the rope' if onto_rope else ''}", flush=True)
                     return self.push("slot", d, mm, onto_rope=onto_rope, offset_mm=off) if onto_rope or off else self.push("slot", d, mm)
         return False
+
+    def _lift_out_plan(self, cube: str, ways: list | None = None):
+        """(slot centre, rot, z) for lifting `cube` out of the notch: the open tips come down at its two open ends,
+        beside the slot, to SLOT_FLOOR_MM + 2.5 (they may come down onto the rope), or why not. `ways`: the blocked way
+        is appended as `_unblock` takes it."""
+        slot = self._on_glass("slot", say=False)
+        if slot is None:
+            return "the slot is not seen on the glass"
+        c, a = np.array(slot.xy, float), _rect_angle(slot.footprint_xy)[0]
+        rot, z = cf.rot_for(a + np.pi / 2), z_for_tip(SLOT_FLOOR_MM + 2.5)  # tips across the slot's length
+        over = [*self._cmd(c, rot).values(), 1.0, rot, self.open]
+        v = cf.check(over, [*over[:2], z, rot, self.open], self.env.states, soft=("rope",))
+        if v.allowed:
+            return c, rot, z
+        if ways is not None:
+            ways.append((v.fingers, v.reason, cf.LOWER_MM + UNBLOCK_MARGIN_MM))
+        return v.reason
 
     def _notch_push(self, cube: str, ways: list | None = None):
         """(start pose, end pose, rot, z) for pushing `cube` out of the slot's notch with one open tip, or why not.
@@ -1099,12 +1117,27 @@ class Primitives:
                     return False
             ok = self.place(spot)  # back at the carry's rotation: the tips are over the spot again
         elif way == "grasp":
-            rot = cf.rot_for(np.arctan2(notch[1], notch[0]))  # tips at the notch's two open ends
-            label = f"{cube} out of slot (grasp)"
+            label, ways = f"{cube} out of slot (grasp)", []
+            plan = self._lift_out_plan(cube, ways)
+            # the tips come down beside the slot: room is made as for the notch push, neighbours first, one a round,
+            # then the slot pushed (prim_50: two pushes had shoved the slot against the pan, boxed in by the blue cube
+            # and the rope, and the tip over the pan was blocked on the way down)
+            for _ in range(NOTCH_ROOM_ROUNDS):
+                if not (isinstance(plan, str) and self._unblock(cube, [w for w in ways if "slot" not in (_blockers(w[1], cube) or {"slot"})])):
+                    break
+                ways = []
+                plan = self._lift_out_plan(cube, ways)
+            if isinstance(plan, str) and self._slot_room(cube, self._lift_out_plan) and self.goto(f"{cube} out of slot: to the park to look", x=PARK[0], y=PARK[1]):
+                self.env.look_again()
+                plan = self._lift_out_plan(cube)
+            if isinstance(plan, str):
+                print(f"{label}: {plan}, not tried", flush=True)
+                return False
+            c, rot, z = plan
             ok = self._run(label, [("up", dict(z=1.0)), ("open", dict(grip=self.open)), ("turn", dict(rot=rot)), ("over it", self._cmd(c, rot))])
             self.env.soft = ("rope",)  # the tips may come down onto the soft rope (Kei, 2026-12-02)
             try:
-                ok = ok and self._run(label, [("down", dict(z=z_for_tip(SLOT_FLOOR_MM + 2.5)))])
+                ok = ok and self._run(label, [("down", dict(z=z))])
             finally:
                 self.env.soft = ()
             ok = ok and self._run(label, [("close", dict(grip=self.closed))])

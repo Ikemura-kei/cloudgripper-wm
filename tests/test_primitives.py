@@ -843,3 +843,16 @@ def test_notch_push_again_and_lift_out_after_prim46(prim):
     labels = [l for l, b in prim.log]
     assert not [l for l, b in prim.log if b], [l for l, b in prim.log if b]
     assert labels.count("cube_white out of slot (push): down") >= 2 and "cube_white out of slot (grasp): lift" in labels and "place: let go" in labels
+
+
+def test_lift_out_after_moving_the_pan_prim50(prim):
+    """prim_50 (2026-12-03): two notch pushes turned the slot and shoved it against the pan with the cube still in;
+    the lift-out's tip over the pan was blocked on the way down. The pan has no room (the slot, the blue cube and the
+    rope round it): the slot is pushed away from it, then the cube lifted out."""
+    rr = _follow(prim)
+    prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim50_slot_at_pan.npz"))
+    assert prim.cube_out_of_slot("cube_white", "grasp")  # follow() puts the placed cube on the glass
+    labels = [l for l, b in prim.log]
+    assert not [l for l, b in prim.log if b], [l for l, b in prim.log if b]
+    moved = [l for l in labels[:labels.index("cube_white out of slot (grasp): down")] if l.startswith("push ")]
+    assert moved and "cube_white out of slot (grasp): lift" in labels and "place: let go" in labels
