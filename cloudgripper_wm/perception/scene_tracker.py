@@ -53,8 +53,11 @@ COLOUR = {  # name: {view: [(hsv low, hsv high), ...]}
                  top=[((0, 180, 150), (5, 255, 255)), ((175, 180, 150), (179, 255, 255))]),
     "pan": dict(base=[((80, 60, 25), (104, 255, 80))], top=[((78, 180, 70), (90, 255, 160))]),
     "cube_blue": dict(base=[((104, 90, 35), (118, 255, 90))], top=[((104, 200, 90), (114, 255, 150))]),
-    "cube_white": dict(base=[((95, 20, 70), (115, 55, 130))], top=[((50, 0, 170), (80, 30, 255))]),
+    "cube_white": dict(base=[((95, 20, 70), (115, 55, 130))], top=[((35, 0, 170), (85, 30, 255))]),
 }
+# The white cube's top hue was 50-80 until prim_48 (2026-12-03): its front face at hue 45-48 left a ring that failed the
+# compactness test, so a cube on the glass was found nowhere and put in the notch. With 35-85, play_2's top frames with
+# the cube on the glass: found 112 of 119 (was 74), never anywhere but on the cube.
 HIDDEN_KEEP_PX = 12  # an object on the glass that vanishes from below keeps its place while its top-view mask stays
                      # within this of where it was when last seen from below
 HIDDEN_INSIDE = 0.95  # ... or while this share of it lies within that mask (+4 px): the arm covers part of it (play_1
@@ -464,7 +467,11 @@ class SceneTracker:
                         (qx0, qy0), (qx1, qy1) = q.min(0), q.max(0)
                         self.top.add(name, box=np.float32([qx0 - 4, qy0 - 0.45 * (qy1 - qy0) - 4, qx1 + 4, qy1 + 4]))
         # 1c. still not found below but seen from above: a point where the top view puts its lower half (prim_47: the
-        # white cube on the glass over the gantry rail, its grey one region with the rail's, of no cube's size)
+        # white cube on the glass over the gantry rail, its grey one region with the rail's, of no cube's size). A top
+        # prompt from 1a has no mask until the view is tracked (prim_48: at the start the cube was prompted up there only)
+        if any(n not in self.base.ids and n in self.top.ids and n not in self.top.masks for n in rigid_missing):
+            with self._ctx():
+                self.top.track()
         for name in sorted(n for n in rigid_missing if n not in self.base.ids):
             mt = self.top.masks.get(name)
             if mt is None or not mt.any():

@@ -50,7 +50,9 @@ On cell 20 (`self.colour_prompts`) every object is prompted by its colour, in ea
 5. **From above.** An object still not found below that the top view tracks gets a point prompt where the lower half
    of its top-view mask projects to (inverse homography). prim_47 (2026-12-02): the white cube on the glass over the
    gantry rail was one grey colour region with the rail, of no cube's size; prompted from above, SAM 2 cut out the cube
-   alone (1451 px).
+   alone (1451 px). A top prompt made in the same look (step 1a) is tracked first, so this also works at `start`.
+   prim_48 (2026-12-03): the same cube at the start was found in neither view (its front face's hue, 45-48, was
+   outside the top colour range, now 35-85) and was put in the notch; it was pushed out of an empty slot.
 
 A cube's colour region and its mask in the base view must also be one solid square of a cube's size (`cube_like`):
 on a second layout (2026-11-25) the white cube lay against the gantry rail, its own colour region failed, and a grey
