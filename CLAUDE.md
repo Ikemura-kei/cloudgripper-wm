@@ -834,8 +834,9 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   touches it EDGE_MM + 5 mm from the frame, so by the frame away from it; not asked of the filter at the draw, the
   grasp makes room first; pick-and-place carries the
   cubes only (`PLAY_CARRY`) until the slot and pan grasps have run supervised; targets keep objects EDGE_MM + 5 mm
-  from the frame. Pushes (up to 8 directions per object), rope drags and pushes out of the slot are offered only when
-  they fit as the scene is now (play_1: three of five primitives were refused or stopped); about 0.3 s per draw.
+  from the frame. Pushes (up to 8 directions per object), and rope drags are offered only when they fit as
+  the scene is now; a cube in the notch is lifted out, pushed out `PLAY_NOTCH_PUSH` (0.2) of the time when the push fits
+  (Kei, 2026-12-03) (play_1: three of five primitives were refused or stopped); about 0.3 s per draw.
 - `rope_onto_slot` / `rope_off_slot` (2026-12-01): the rope grasped at any part (the spot nearest the slot first; a
   straight grasp anywhere before a turned one, the rope's outline 0.5 mm larger when planning: it jitters between
   looks), turned along the notch and let go just above the slot; off: raised and carried 30 or 20 mm, the carry

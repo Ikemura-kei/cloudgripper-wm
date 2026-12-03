@@ -489,7 +489,11 @@ def test_random_primitive(prim):
     prim.scene["rope"] = _obj(0.45, 0.25, 60, 8, 8)
     prim.scene["cube_blue"] = SimpleNamespace(status="stacked", on="slot", in_notch=True, height_mm=15, inferred_xy=None)
     picks = [prim.random_primitive(rng) for _ in range(60)]
-    assert ("cube_out_of_slot", ("cube_blue", "push")) in picks and not any(k == "cube_into_slot" for k, _ in picks)
+    outs = collections.Counter(a[1] for k, a in picks if k == "cube_out_of_slot")
+    assert outs["grasp"] > outs["push"] > 0 and not any(k == "cube_into_slot" for k, _ in picks)  # lifted out mostly (Kei, 2026-12-03)
+    nofit, prim._notch_push_fits = prim._notch_push_fits, lambda n: False  # boxed in for the push: still lifted out
+    assert ("cube_out_of_slot", ("cube_blue", "grasp")) in [prim.random_primitive(rng) for _ in range(20)]
+    prim._notch_push_fits = nofit
     prim.scene["pan"] = _obj(0.08, 0.6, 20, 7)  # by the frame: never pushed further towards it
     assert not any(k == "push" and a[0] == "pan" and a[1][0] < 0 for k, a in (prim.random_primitive(rng) for _ in range(60)))
     # nor by a push of what touches it (play_1 episode 8: a slot push took the pan along to the frame)

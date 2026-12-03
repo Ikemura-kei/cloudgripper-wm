@@ -132,6 +132,9 @@ PLAY_OBJECTS = dict(cube_blue=2, cube_white=2, slot=0.5, pan=1, rope=1)  # play:
 PLAY_RESTORE = 0.6  # play: when a cube is in the notch or on the pan, or the rope over the slot, the primitive that takes
                     # it off is drawn first this often (Kei, 2026-12-02: play_2's white cube stayed in the slot for 9
                     # episodes); one that failed is not drawn again in that episode (`failed`)
+PLAY_NOTCH_PUSH = 0.2  # play: a cube in the notch is taken out by the notch push this often (when it fits), else lifted out
+                       # (Kei, 2026-12-03: lift-out first, push sometimes; since 2026-11-26 every push failed, mostly by
+                       # sliding or turning the slot, and the lift-out took the cube out each time it could reach it)
 PLAY_UNSURE = 0.25  # play: rope_off_slot's weight when the top view does not put the rope over the slot (only near it;
                     # Kei, 2026-12-02: drawn 11 times in 8 episodes)
 PLAY_SLIDE = ("pan",)  # play slide (clamped where it lies, moved along the glass): the pan, the one object not carried (Kei,
@@ -709,7 +712,8 @@ class Primitives:
                 cand["pick_place"].append((n, tuple(float(v) for v in spot)))
         if on("slot") and not notch:
             cand["cube_into_slot"] += [(n,) for n in cubes if on(n)]
-        cand["cube_out_of_slot"] += [(n, "push") for n in notch if self._notch_push_fits(n)]
+        # lifted out (it makes room itself), or now and then pushed when that fits (its tries end in the lift-out too)
+        cand["cube_out_of_slot"] += [(n, "push" if rng.random() < PLAY_NOTCH_PUSH and self._notch_push_fits(n) else "grasp") for n in notch]
         def chain(n):  # n and the rigid objects touching it, and so on: a push may move them all (play_1 episode 8: a
             out = [n]  # slot push took the pan along to 9 mm from the frame, and the scene check stopped the collection)
             for m in out:
