@@ -879,6 +879,17 @@ def test_gripper_levels_only(prim):
         assert np.isclose(u._target_pos[4], GRIP_LEVELS, atol=1e-4).any()
 
 
+def test_gripper_beyond_a_restored_range(prim):
+    """play_4 episode 67 (2026-12-03): a blocked pan grasp left the gripper at 1.0 above robot20's 0.825; the next move
+    kept 1.0 as its target, the env clipped it back each step and the park was sent for ever."""
+    prim.u._gripper_range = (0.1, 1.0)
+    assert prim.goto("open wide", grip=1.0)
+    prim.u._gripper_range = (0.1, 0.825)
+    n = len(prim.sent)
+    prim.on_step = lambda label, blocked: (_ for _ in ()).throw(AssertionError("no end")) if len(prim.sent) - n > 50 else None
+    assert prim.goto("park", x=0.4) and np.isclose(prim.u._target_pos[4], 0.825)
+
+
 def test_rope_move_keeps_a_grasp_spot(prim):
     """play_4 episode 18 (2026-12-03): rope_off_slot left the rope along the frame with no grasp spot anywhere on it,
     and nothing moved it again. A rope move that leaves all of it within ROPE_KEEP_MM of the frame, nearer than now, is

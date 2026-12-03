@@ -295,6 +295,10 @@ class Primitives:
         a limit drawn per move and noisy steps), each through the filter; False as soon as one step is blocked."""
         target = np.array([v if v is not None else p for v, p in zip((x, y, z, rot, grip), self.u._target_pos)], np.float32)
         target[:2] = np.clip(target[0], *self.u._x_range), np.clip(target[1], *self.u._y_range)  # as the env will clip
+        # the gripper too (play_4 episode 67, 2026-12-03: a blocked pan grasp left it at 1.0, above robot20's 0.825 once
+        # its widened range was restored; the next move kept 1.0 as its target, the env clipped every step back to 0.825
+        # and the park was sent for ever)
+        target[4] = np.clip(target[4], *self.u._gripper_range)
         if not np.isclose(target[4], GRIP_LEVELS, atol=1e-4).any():
             raise ValueError(f"{label}: gripper {target[4]:.3f} is not one of GRIP_LEVELS {GRIP_LEVELS}")
         limit = self.u.max_delta * (self.rng.uniform(*STEP_SCALE) if self.rng is not None else 1.0)
