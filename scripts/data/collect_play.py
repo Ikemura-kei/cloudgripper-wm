@@ -21,6 +21,7 @@ CG_SMTP_FROM (default: the user). `--notify ADDR --notify-test` sends a test ema
 the machine sleeping cannot be reported."""
 import argparse
 import os
+import faulthandler
 import signal
 import smtplib
 import socket
@@ -89,6 +90,8 @@ signal.signal(signal.SIGHUP, _signal)
 
 out = Path(a.out)
 out.mkdir(parents=True, exist_ok=True)
+stacks = open(out / "stacks.txt", "a")  # kill -USR1 <pid>: every thread's stack here, the run goes on (a stall's place)
+faulthandler.register(signal.SIGUSR1, file=stacks, all_threads=True)
 seed = a.seed if a.seed is not None else int(np.random.SeedSequence().entropy % 2**31)
 RobotPool.configure([a.robot])
 env = FilteredCloudGripperWrapper(CloudGripperEnv(max_delta=PLAY_MAX_DELTA, dwell_time=0.5, reset_dwell_time=2.0),
@@ -102,7 +105,7 @@ try:
     print(f"seed {seed}", flush=True)
     reason = collect(prim, rec, out, a.episodes, np.random.default_rng(seed))
 except KeyboardInterrupt:
-    reason = "interrupted (Ctrl-C)"
+    reason, detail = "interrupted (Ctrl-C)", traceback.format_exc()  # where it was: a stall shows its place
     raise
 except SystemExit as err:
     reason = str(err)
