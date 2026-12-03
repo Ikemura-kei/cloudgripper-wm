@@ -53,6 +53,13 @@ def test_rules():
     assert not cf.check(_pose(0.3, 0.3, z=0.5), _pose(0.3, 0.3, z=0.2), lost).allowed
     assert cf.check(_pose(0.3, 0.3, z=0.2), _pose(0.3, 0.3, z=0.5), lost).allowed
     assert not cf.check(_pose(0.3, 0.3, z=0.2), _pose(0.3 + step, 0.3, z=0.5), lost).allowed
+    # lost with a last known place (play_4, 2026-12-03): an obstacle there, LOST_TOP_MM tall, nothing else blocked
+    for last in (np.array([[0.48, 0.48], [0.52, 0.48], [0.52, 0.52], [0.48, 0.52]]), np.array([[0.5, 0.5]])):
+        lost = dict(cube_blue=SimpleNamespace(status="unaccounted", on=None, height_mm=10, footprint_xy=None, lost_xy=last))
+        assert cf.check(_pose(0.3, 0.3), _pose(0.3 + step, 0.3), lost).allowed  # far away
+        assert cf.check(_pose(0.3, 0.3, z=0.5), _pose(0.3, 0.3, z=0.2), lost).allowed
+        assert not cf.check(_pose(0.5, 0.5, z=1.0), _pose(0.5, 0.5, z=0.3), lost).allowed  # down onto where it was
+        assert cf.check(_pose(0.4, 0.5, z=1.0), _pose(0.6, 0.5, z=1.0), lost).allowed  # over it at the top height
 
 
 def test_cube_on_the_slot():

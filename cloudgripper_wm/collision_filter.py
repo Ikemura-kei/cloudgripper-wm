@@ -68,6 +68,11 @@ CONTACT_MM = 1.5
 LOWER_MM = 1.5
 JAM_MM = 2.0      # an object this close to the frame, after the push, counts as stopped by it (5 blocked too early; same tuning)
 ROPE_LOCAL_MM = 25.0  # only this much rope around the fingers is treated as pushed: the rest just bends
+LOST_GROW_MM = 12.0  # an object lost from both views stays an obstacle where it was last known, grown by this much
+# (a 10 mm cube from its centre: half its diagonal and some 5 mm for a position placed from the top view)
+LOST_TOP_MM = 19.0  # ... and this tall: under the tips at the top height (22 mm less CLEAR_MM), so moves up there pass over
+# it, above a cube on the glass, on the pan or in the notch. ponytail: a cube lost while on a cube or on the slot outside
+# the notch stood taller (20, 26 mm); one carried off unnoticed in the tips is not where it was last known
 STACK_GROW_MM = 10.0  # an object with a cube stacked on it grows by this much all round (one cube: see _obstacles)
 NOTCH_STACK_TOP_MM = 18.5  # a cube in the slot's notch: on its 5 mm floor, tilted at most until it wedges between
                            # the 13.5 mm walls (10 (cos t + sin t) <= 13.5), so its top is at most 5 + 13.5 mm
@@ -208,6 +213,8 @@ def _obstacles(states, held=()) -> tuple[dict, dict]:
             else:
                 tops[s.on] += s.height_mm
                 masks[s.on] = _grow(masks[s.on], STACK_GROW_MM)
+        elif s.status == "unaccounted" and getattr(s, "lost_xy", None) is not None:
+            masks[n], tops[n] = _grow(_raster([s.lost_xy]), LOST_GROW_MM), LOST_TOP_MM
         elif s.status in ("stacked", "off_glass") and getattr(s, "inferred_xy", None) is not None:
             # off the glass and on nothing we see from below (on the frame, most likely): an obstacle of its own
             # where the top view puts it. ponytail: that position is rough, hence the generous square, and the
@@ -266,7 +273,8 @@ def check(pose0, pose1, states, held=(), soft=(), ignore=()) -> Verdict:
     """
     pose0, pose1 = np.asarray(pose0, float), np.asarray(pose1, float)
     v = Verdict(False, "", fingers=finger_polys(pose1))
-    missing = [n for n, s in states.items() if s.status == "unaccounted" and n not in held and n not in ignore]
+    missing = [n for n, s in states.items() if s.status == "unaccounted" and getattr(s, "lost_xy", None) is None
+               and n not in held and n not in ignore]  # lost with a last known place: an obstacle there (_obstacles)
     up = pose1[2] > pose0[2] and np.allclose(np.delete(pose1, 2), np.delete(pose0, 2))
     if missing and not up:  # straight up meets nothing; staying down is worse (play_1 episode 4: the arm stayed at the slot)
         v.reason = f"blocked: {', '.join(missing)} unaccounted for"

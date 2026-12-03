@@ -119,6 +119,8 @@ class ObjectState:
     in_notch: bool = False  # stacked on the slot and, in the top view, inside the slot's outline: in its notch
     notch_share: float = 0.0  # stacked on the slot: the share of its top-view mask inside the slot's outline
     over: str | None = None  # the rope: "slot" when it lies over the slot in the top view (ROPE_OVER_SLOT_PX)
+    lost_xy: np.ndarray | None = None  # unaccounted: its outline (robot x, y) where last known, one point if only placed
+    # from the top view; the filter keeps that place as an obstacle (collision_filter.LOST_GROW_MM)
     mask_base: np.ndarray | None = None  # bool (480, 640), None if never prompted in this view
     mask_top: np.ndarray | None = None  # bool (720, 1280)
 
@@ -726,6 +728,11 @@ class SceneTracker:
                 # filter held the arm there for good)
                 in_the_notch()
                 s.doubt = clear or prev.doubt
+            if s.status == "unaccounted" and prev is not None:
+                # where it was last known, kept while it stays lost: the filter blocks moves near there only, not every
+                # move (play_4, 2026-12-03: four stops in a day, each a cube briefly lost under the arm)
+                s.lost_xy = prev.lost_xy if prev.status == "unaccounted" else prev.footprint_xy if prev.footprint_xy is not None \
+                    else None if prev.inferred_xy is None else np.array([prev.inferred_xy])
             self.states[name] = s
         return self.states
 
