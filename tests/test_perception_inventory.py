@@ -274,3 +274,19 @@ def test_cube_in_the_notch_beside_the_pan():
                 stream.masks[n] = s[f"mask_{view}"]
     s = tr._update()["cube_white"]
     assert s.status == "stacked" and s.on == "slot" and s.in_notch
+
+
+def test_top_track_that_left_its_object_is_found():
+    """play_4 episodes 85-90 (2026-12-04): the slot's top-view mask sat on the parked gripper's red cable, 250 px above
+    the slot; the white cube in the notch touched nothing from above and read as "off_glass". A top mask far from where
+    the base view puts the object is re-prompted there."""
+    from types import SimpleNamespace
+    tr = st.SceneTracker.__new__(st.SceneTracker)
+    tr.H = np.eye(3)
+    m = lambda shape, y, x, h: np.pad(np.ones((h, h), bool), ((y, shape[0] - y - h), (x, shape[1] - x - h)))
+    tr.base = SimpleNamespace(masks=dict(slot=m((480, 640), 300, 300, 60)))
+    tr.top = SimpleNamespace(masks=dict(slot=m((720, 1280), 290, 300, 60)))
+    assert tr._top_box_if_drifted("slot") is None
+    tr.top.masks["slot"] = m((720, 1280), 40, 300, 60)
+    box = tr._top_box_if_drifted("slot")
+    assert box is not None and box[0] < 300 < box[2] and box[1] < 330 < box[3]

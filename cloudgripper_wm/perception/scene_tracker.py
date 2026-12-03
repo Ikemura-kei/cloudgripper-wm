@@ -97,6 +97,7 @@ CELLS = {
         ),
     ),
 }
+TOP_DRIFT_PX = 60  # a top-view mask centred farther than this outside where the base view puts the object has left it
 PAD = 14  # the proposal crop includes this much of the frame, so an object against the wall is not cut
 _CAM = Path(__file__).resolve().parents[1] / "camera_params"
 
@@ -416,6 +417,19 @@ class SceneTracker:
             out.append(dict(mask=m, short=s, long=l, solidity=so, pieces=pieces, hsv=tuple(np.median(hsv[a["segmentation"]], 0))))
         return out
 
+    def _top_box_if_drifted(self, name: str, margin: int = TOP_DRIFT_PX) -> np.ndarray | None:
+        """Where the base view's mask puts `name` in the top view (a box around it, stretched up for the height), if
+        its top-view mask's centre lies more than `margin` px outside that box; None while the two agree."""
+        mb, mt = self.base.masks.get(name), self.top.masks.get(name)
+        if mb is None or not mb.any() or mt is None or not mt.any():
+            return None
+        q = self._to_top(np.argwhere(mb)[:, ::-1])
+        (qx0, qy0), (qx1, qy1) = q.min(0), q.max(0)
+        box = np.float32([qx0 - 4, qy0 - 0.45 * (qy1 - qy0) - 4, qx1 + 4, qy1 + 4])
+        cy, cx = np.argwhere(mt).mean(0)
+        inside = box[0] - margin <= cx <= box[2] + margin and box[1] - margin <= cy <= box[3] + margin
+        return None if inside else box
+
     def _to_top(self, pts) -> np.ndarray:
         return cv2.perspectiveTransform(np.float32(pts)[None], self.H)[0]
 
@@ -431,6 +445,17 @@ class SceneTracker:
             if not self.base.masks.get(name, np.zeros(1)).any():
                 with self._ctx():
                     self.base.remove(name)
+        # 0. a top-view track that left its object (play_4 episode 90, 2026-12-04: the slot's jumped onto the red cable of
+        # the parked gripper; the white cube in the notch then touched nothing from above, read as "off_glass", and the
+        # collection stopped): prompted afresh where the base view puts the object
+        for name in [n for n, s in self.states.items() if s.status == "on_glass" and n != "rope" and n in self.top.ids]:
+            box = self._top_box_if_drifted(name)
+            if box is not None:
+                with self._ctx():
+                    self.top.remove(name)
+                    self.top.add(name, box=box)
+                self.prompts = getattr(self, "prompts", {})
+                self.prompts["top", name] = ("box", box)
         # 1a. colour prompts: points inside the object's colour region, in each view on its own
         self.prompts = getattr(self, "prompts", {})  # (view, name) -> ("points" | "box" | "mask", value), for debugging
         if rigid_missing and self.colour_prompts:
