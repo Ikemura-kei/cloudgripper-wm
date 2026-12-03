@@ -15,7 +15,7 @@ reason. Only the primitives' steps are recorded; parking, checks and resets betw
 The session folder `out`:
     session.jsonl            one line per event: episode start and end, each primitive and its result, scene checks,
                              resets, self-checks, the stop
-    episodes/ep_NNNNN/       frames/NNNN_top.jpg, NNNN_base.jpg   the camera frames as taken (base: fisheye), before
+    episodes/ep_NNNNN/       frames/NNNN_top.jpg, NNNN_base.jpg   the camera frames (top at TOP_SAVE since play_4; base: fisheye), before
                                                                    each step and after the last
                              frames/NNNN_base_rect.jpg  the base frame rectified, as the tracker sees it (Kei, 2026-11-27)
                              steps.npz      state (commanded pose per frame), action (executed delta per step);
@@ -44,6 +44,7 @@ import numpy as np
 EPISODE_PRIMITIVES = (3, 6)  # Kei, 2026-11-27
 MAX_STEPS = 300              # Kei: episodes of 100 to 300 steps
 CHECK_EVERY = 15             # self-check every this many episodes (Kei)
+TOP_SAVE = (640, 360)        # top frames saved at half size (Kei, 2026-12-03: disk; 1280x720 was 150 KB of 310 KB a frame)
 
 
 def _json(o):
@@ -68,7 +69,8 @@ class Recorder:
     def _frame(self) -> None:
         from cloudgripper_wm.perception.scene_tracker import save_states  # here: that module loads torch
         u = self.env.unwrapped
-        cv2.imwrite(str(self.dir / "frames" / f"{len(self.state):04d}_top.jpg"), u._last_top_img, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        cv2.imwrite(str(self.dir / "frames" / f"{len(self.state):04d}_top.jpg"), cv2.resize(u._last_top_img, TOP_SAVE, interpolation=cv2.INTER_AREA),
+                    [cv2.IMWRITE_JPEG_QUALITY, 95])
         cv2.imwrite(str(self.dir / "frames" / f"{len(self.state):04d}_base.jpg"), u._last_base_img, [cv2.IMWRITE_JPEG_QUALITY, 95])
         cv2.imwrite(str(self.dir / "frames" / f"{len(self.state):04d}_base_rect.jpg"), self.env._proc.undistort_fish_eye(u._last_base_img),
                     [cv2.IMWRITE_JPEG_QUALITY, 95])
@@ -131,6 +133,7 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
         (out / "reset_scenes").mkdir(exist_ok=True)
         save_states(out / "reset_scenes" / f"{name}.npz", prim.env.states)
 
+    from cloudgripper_wm.primitives import PLAY_HOLD
     prim.rng = rng  # varied step sizes and merged moves (Primitives.goto, _run; Kei, 2026-11-27)
     first = len(list((out / "episodes").glob("ep_*")))
     log("session", episodes=episodes, first=first)
@@ -166,6 +169,8 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
             name, args = pick
             prim.surprise = None
             ok = getattr(prim, name)(*args)
+            if ok and name in ("cube_into_slot", "cube_onto_pan", "rope_onto_slot"):  # stay a while (PLAY_HOLD)
+                prim.hold = int(rng.choice(len(PLAY_HOLD), p=PLAY_HOLD))
             if not ok:
                 prim.failed.add((name, "rope" if name.startswith("rope") else args[0]))
             log("primitive", episode=ep, name=name, args=args, ok=ok, steps=rec.n, surprise=prim.surprise)

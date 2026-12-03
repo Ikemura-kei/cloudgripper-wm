@@ -44,6 +44,8 @@ APPROACH_MM = 10.0         # a push starts this far behind the object
 SLOT_DROP_MM = 3.0         # a cube is let go with the tips this far above the slot's top (its bottom 2.4 mm above;
                            # the filter wants CLEAR_MM between a held object's bottom and what is under it)
 EDGE_SHIFT_MM = 2.0        # grasping a cube that lies against the frame: the tips go this far towards the glass
+GRIP_LEVELS = (0.1, 0.45, 0.6, 0.825, 1.0)  # the only gripper commands (Kei, 2026-12-03): closed, rope grasp,
+                           # rope fallback and pan handle, open, wide clamp; the training data stores the level index
 WIDE_OPEN = 1.0            # widest gripper command: 29.7 mm between tip centres, 24.7 mm between the tips (2026-11-27);
                            # only for the pan's 20 mm round part, the cell's range stays at 0.825 for everything else
 PAN_HANDLE_MM = (15.5, 13.0, 11.0, 17.0)  # centre of the pan's round part to where the handle is held, tried in this order; Pan.stl: handle from 10 to 21 mm out
@@ -52,7 +54,7 @@ PAN_OFFSET_MM = (1.5, 3.0)  # round-part clamp off its centre (Kei, 2026-11-30, 
                    # does not (prim_31: pan 6.5 mm from the frame, no centred spot even with the pan alone). The tips meet
                    # the rim at asin(offset / 10 mm), 9 and 17 deg off square: small, so that friction holds the squeeze.
                    # ponytail: friction not measured; if the pan squirts out of the clamp, keep 1.5 only
-PAN_HANDLE_OPEN = (0.6, 0.55)  # ... with the usual opening first, then these (21.8, 20.5 mm between tip centres; the 8 mm
+PAN_HANDLE_OPEN = (0.6,)  # ... with the usual opening first, then this (21.8 mm between tip centres; 0.55 dropped for GRIP_LEVELS; the 8 mm
                    # handle needs about 18). The pan 8.5 mm from the frame (play_1 episodes 9-10): at the usual opening
                    # the frame-side tip came down on the frame. At 7 mm (episode 11) nothing fits: a person
 ROOM_PUSH_MM = 25.0  # making room: how far an object in the way is pushed (also half that) or the rope dragged
@@ -69,9 +71,9 @@ ROPE_OPEN = 0.45  # rope grasp: the gripper opens this far only (17.9 mm between
 ROPE_END_MM = 20.0  # ... starting this far in from either end (Kei, 2026-11-27: thinner at the tip; was 12)
 ROPE_HIDDEN_END_MM = 6.0  # ... or this far from an end that touches another object: the rope goes on out of sight there
                           # (onto the slot, under the pan; prim_34: 42 mm of rope seen, the only fits 8 to 12 mm from that end)
-ROPE_GRASP_WAYS = ((0, ROPE_OPEN), (0, 0.55), (15, ROPE_OPEN), (-15, ROPE_OPEN), (30, 0.6), (-30, 0.6))  # rope grasp: (turn off
+ROPE_GRASP_WAYS = ((0, ROPE_OPEN), (0, 0.6), (15, ROPE_OPEN), (-15, ROPE_OPEN), (30, 0.6), (-30, 0.6))  # rope grasp: (turn off
                   # square across the rope, deg; opening), in this order: turned, the tips stand closer to the rope and
-                  # need more room (2026-12-01, the turns that fitted prim_33/34's scenes); 0.55 (~15.5 mm between the
+                  # need more room (2026-12-01, the turns that fitted prim_33/34's scenes); 0.6 (was 0.55, GRIP_LEVELS; ~15.5 mm between the
                   # tips) for a rope tracked wider than ~7 mm, which with ROPE_JITTER_MM no longer fits at ROPE_OPEN
 ROPE_ON_FRAME_MM = 10.0  # rope moves: how far onto the frame the rope may end, moved as one piece (`_rope_off_frame`;
                          # Kei, 2026-12-02: on the frame is fine, just not that far; prim_40's carry: 24 mm). First guess
@@ -110,7 +112,6 @@ NOTCH_PUSH_GAP_MM = 4.0    # ... and it comes down this far from the slot's side
                            # outline is about 1 mm larger than the slot, and the filter adds LOWER_MM)
 SLOT_WALL_MM = 9.75        # centre of either 6 mm wall from the slot's centre, along its length (where it is grasped)
 SWINGS = 2                 # cube out of slot by swinging: turns to and fro
-RECLOSE_EASE = 0.05         # grasp: after closing, open this much and close again (a fresh command to the gripper)
 LIFT_RISE_PX = 40           # grasp: a lifted object rises at least this much in the top view (the slot rose ~100 px)
 DROP_PX = 50                # before lowering: a held object this far from where the carry should have put it was dropped
 FREE_MM = 22.0             # reset: a cube is put down at least this far from every other object's outline
@@ -132,6 +133,9 @@ PLAY_OBJECTS = dict(cube_blue=2, cube_white=2, slot=0.5, pan=1, rope=1)  # play:
 PLAY_RESTORE = 0.6  # play: when a cube is in the notch or on the pan, or the rope over the slot, the primitive that takes
                     # it off is drawn first this often (Kei, 2026-12-02: play_2's white cube stayed in the slot for 9
                     # episodes); one that failed is not drawn again in that episode (`failed`)
+PLAY_HOLD = (0.4, 0.3, 0.3)  # play: after a cube went into the notch or onto the pan, or the rope onto the slot, 0, 1 or 2
+                             # primitives drawn before the one that undoes it can be (Kei, 2026-12-03: visit those states
+                             # while other things move; play_3 always undid it next)
 PLAY_NOTCH_PUSH = 0.2  # play: a cube in the notch is taken out by the notch push this often (when it fits), else lifted out
                        # (Kei, 2026-12-03: lift-out first, push sometimes; since 2026-11-26 every push failed, mostly by
                        # sliding or turning the slot, and the lift-out took the cube out each time it could reach it)
@@ -280,6 +284,7 @@ class Primitives:
                                           # nothing): the collection runs a self-check next; the caller clears it
         self._done: list | None = None  # reset: (move, ok) done in this reset (`_skip`)
         self.failed: set = set()  # play: (primitive, object) that failed in this episode (`collect` clears it)
+        self.hold = 0  # play: draws left before an undo may be drawn (PLAY_HOLD; set by `collect`)
         self.rng = None  # play sets it: varied step sizes and merged moves (STEP_SCALE); None: equal steps, one axis group a move
 
     # ------------------------------------------------------------------ moves
@@ -288,9 +293,11 @@ class Primitives:
         a limit drawn per move and noisy steps), each through the filter; False as soon as one step is blocked."""
         target = np.array([v if v is not None else p for v, p in zip((x, y, z, rot, grip), self.u._target_pos)], np.float32)
         target[:2] = np.clip(target[0], *self.u._x_range), np.clip(target[1], *self.u._y_range)  # as the env will clip
+        if not np.isclose(target[4], GRIP_LEVELS, atol=1e-4).any():
+            raise ValueError(f"{label}: gripper {target[4]:.3f} is not one of GRIP_LEVELS {GRIP_LEVELS}")
         limit = self.u.max_delta * (self.rng.uniform(*STEP_SCALE) if self.rng is not None else 1.0)
         limit[4] = self.u.max_delta[4]  # the gripper is binary (Kei, 2026-11-27): all of it in the first step, as far as
-        # the env's limit allows (0.75: open and close in one; WIDE_OPEN from closed in two)
+        # the env's limit allows (0.9: every level change in one step, so no value between levels; Kei, 2026-12-03)
         while (n := int(np.ceil((np.abs(target - self.u._target_pos) / limit).max() - 1e-6))) > 0:
             delta = (target - self.u._target_pos) / n  # what is left, in n equal steps: the last ends exactly on target
             if self.rng is not None and n > 1:
@@ -346,10 +353,27 @@ class Primitives:
         if self.env.held:
             self.goto(f"{name}: given up, dropping {', '.join(self.env.held)}", grip=self.open)
 
+    def _reclose(self, name: str) -> bool:
+        """Send the closed command again (Kei, 2026-11-26: a gripper stopped by a wide object gets a fresh command), as
+        one zero step: the env sends only changed axes, so the gripper axis is marked unsent. Was an ease-off to 0.15
+        and a close; 0.15 is not in GRIP_LEVELS (Kei, 2026-12-03)."""
+        self.u._last_sent_pos[4] = np.inf
+        wait, self.u.dwell_time = self.u.dwell_time, 1.0 * wait_scale(self.u)
+        before = self.env.n_blocked
+        try:
+            self.env.step(np.zeros(5, np.float32))
+        finally:
+            self.u.dwell_time = wait
+        blocked = self.env.n_blocked > before
+        if self.on_step:
+            self.on_step(f"{name}: close again", blocked)
+        return not blocked
+
     def _let_go(self, name: str) -> bool:
         """Open the gripper here; if the filter blocks that (a tip would push a neighbour against the frame), go up
         a step at a time and open as soon as it is allowed: the object drops from there (Kei, 2026-11-25)."""
-        while not self.goto(f"{name}: let go", grip=self.open):
+        grip = ROPE_OPEN if self.env.held == ["rope"] else self.open  # play_3: opened fully, the rope's tips hit the frame (4x)
+        while not self.goto(f"{name}: let go", grip=grip):
             if self.u._target_pos[2] >= 1.0 or not self.goto(f"{name}: no room to open, up a step", z=min(1.0, float(self.u._target_pos[2]) + 0.25)):
                 return False
         return True
@@ -766,6 +790,9 @@ class Primitives:
         obj = lambda k, a: "rope" if k.startswith("rope") else a[0]
         undo = ("cube_out_of_slot", "cube_off_pan", "rope_off_slot")
         pool = [(k, a) for k in PLAY_WEIGHTS for a in cand[k] if not (k in undo and (k, obj(k, a)) in self.failed)]
+        held_back = [(k, a) for k, a in pool if k not in undo] if self.hold > 0 else pool
+        self.hold = max(0, self.hold - 1)
+        pool = held_back or pool  # nothing else to do: the undo after all
         if not pool:
             return None
         over = getattr(st.get("rope"), "over", None) == "slot"
@@ -840,13 +867,11 @@ class Primitives:
                 return self.grasp(name, make_room=make_room - 1, lift=lift)
             print(f"grasp {name}: no room for the tips ({ways[-1][1] if ways else 'no spot for it'}), not tried", flush=True)
             return False
-        # close, then ease off and close again (Kei, 2026-11-26): a gripper stopped by a wide object gets a fresh command
         rng0 = self.u._gripper_range
         self.u._gripper_range = (rng0[0], max(rng0[1], grip))  # the round-part grasp only: the env clips to the range
         try:
             ok = self._run(f"grasp {name}", [("up", dict(z=1.0)), ("open", dict(grip=grip)), ("turn", dict(rot=rot)),
-                                              ("over it", self._cmd(c, rot)), ("down", dict(z=0.0)), ("close", dict(grip=self.closed)),
-                                              ("ease", dict(grip=self.closed + RECLOSE_EASE)), ("close again", dict(grip=self.closed))])
+                                              ("over it", self._cmd(c, rot)), ("down", dict(z=0.0)), ("close", dict(grip=self.closed))]) and self._reclose(f"grasp {name}")
         finally:
             self.u._gripper_range = rng0
         if ok and name not in self.env.held:  # closed on nothing

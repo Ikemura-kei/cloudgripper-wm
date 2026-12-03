@@ -431,7 +431,7 @@ def test_grasp_checks_the_lift_and_place_checks_for_a_drop(prim):
     prim.env._tracker.step = lambda b, t: (setattr(cube, "mask_top", mask(300 if prim.env.held and u._target_pos[2] > 0.9 else 400)), prim.scene)[1]
     assert prim.grasp("cube_blue") and prim.env.held == ["cube_blue"]
     labels = [l for l, _ in prim.log]
-    assert labels.index("grasp cube_blue: ease") < labels.index("grasp cube_blue: close again")
+    assert labels.index("grasp cube_blue: close") < labels.index("grasp cube_blue: close again")
     # carried 0.1 in x, which should move it 100 px in this made-up top view; it stays where it was: dropped
     prim.env._tracker.top_px = lambda xy: np.array([0.0, xy[0] * 1000])
     n = len(prim.log)
@@ -494,6 +494,10 @@ def test_random_primitive(prim):
     nofit, prim._notch_push_fits = prim._notch_push_fits, lambda n: False  # boxed in for the push: still lifted out
     assert ("cube_out_of_slot", ("cube_blue", "grasp")) in [prim.random_primitive(rng) for _ in range(20)]
     prim._notch_push_fits = nofit
+    # held back (PLAY_HOLD, Kei 2026-12-03): no undo for `hold` draws, then it may come again
+    prim.hold = 2
+    assert [k for k, _ in (prim.random_primitive(rng) for _ in range(2))].count("cube_out_of_slot") == 0 and prim.hold == 0
+    assert "cube_out_of_slot" in [k for k, _ in (prim.random_primitive(rng) for _ in range(20))]
     prim.scene["pan"] = _obj(0.08, 0.6, 20, 7)  # by the frame: never pushed further towards it
     assert not any(k == "push" and a[0] == "pan" and a[1][0] < 0 for k, a in (prim.random_primitive(rng) for _ in range(60)))
     # nor by a push of what touches it (play_1 episode 8: a slot push took the pan along to the frame)
@@ -860,3 +864,16 @@ def test_lift_out_after_moving_the_pan_prim50(prim):
     assert not [l for l, b in prim.log if b], [l for l, b in prim.log if b]
     moved = [l for l in labels[:labels.index("cube_white out of slot (grasp): down")] if l.startswith("push ")]
     assert moved and "cube_white out of slot (grasp): lift" in labels and "place: let go" in labels
+
+
+def test_gripper_levels_only(prim):
+    """Kei, 2026-12-03: no gripper command outside GRIP_LEVELS; each level change is one step."""
+    from cloudgripper_wm.primitives import GRIP_LEVELS
+    with pytest.raises(ValueError):
+        prim.goto("bad", grip=0.15)
+    u = prim.u
+    for g in (1.0, 0.1, 0.45, 0.825, 0.6):
+        n = len(prim.log)
+        prim.u._gripper_range = (0.1, 1.0)
+        assert prim.goto("level", grip=g) and len(prim.log) - n <= 1
+        assert np.isclose(u._target_pos[4], GRIP_LEVELS, atol=1e-4).any()

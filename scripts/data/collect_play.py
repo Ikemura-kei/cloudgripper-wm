@@ -12,9 +12,21 @@ DIR is the session folder; running again with the same DIR continues its episode
 scene check (reset once if needed), the self-check at the start, every 15 episodes and after a surprise; a stop
 raises the arm, opens the gripper and exits 1 with the reason (session.jsonl). Ctrl-C stops after the move under way;
 the episode in progress then has no steps.npz and is skipped by the conversion.
-Convert to training data with scripts/data/play_to_lance.py (parent venv: stable-worldmodel)."""
+Convert to training data with scripts/data/play_to_lance.py (parent venv: stable-worldmodel).
+
+--notify ADDR (Kei, 2026-12-03) emails ADDR when the collection ends other than "done": a stop (reason from
+session.jsonl), Ctrl-C, the terminal closed (SIGHUP), SIGTERM, or a crash (traceback). SMTP settings come from the
+environment, never the repo: CG_SMTP_HOST, CG_SMTP_PORT (587: STARTTLS, 465: SSL, else plain), CG_SMTP_USER, CG_SMTP_PASSWORD,
+CG_SMTP_FROM (default: the user). `--notify ADDR --notify-test` sends a test email and exits. A power cut, SIGKILL or
+the machine sleeping cannot be reported."""
 import argparse
+import os
+import signal
+import smtplib
+import socket
 import sys
+import traceback
+from email.message import EmailMessage
 import warnings
 from pathlib import Path
 
@@ -37,7 +49,43 @@ p.add_argument("--out", required=True)
 p.add_argument("--episodes", type=int, required=True)
 p.add_argument("--seed", type=int, default=None, help="default: from the clock (logged)")
 p.add_argument("--no-window", action="store_true", help="no live window (the video is still written)")
+p.add_argument("--notify", action="append", default=[], metavar="ADDR", help="email ADDR if the collection does not finish")
+p.add_argument("--notify-test", action="store_true", help="send a test email to --notify and exit")
 a = p.parse_args()
+
+
+def notify(subject: str, body: str) -> None:
+    """Email --notify; a failure to send is printed, never raised (the collection's own exit matters more)."""
+    if not a.notify:
+        return
+    try:
+        e = os.environ
+        host, port, user = e["CG_SMTP_HOST"], int(e.get("CG_SMTP_PORT", "587")), e.get("CG_SMTP_USER")
+        m = EmailMessage()
+        m["Subject"], m["From"], m["To"] = f"[cloudgripper {a.robot}] {subject}", e.get("CG_SMTP_FROM", user), ", ".join(a.notify)
+        m.set_content(body)
+        with (smtplib.SMTP_SSL(host, port, timeout=30) if port == 465 else smtplib.SMTP(host, port, timeout=30)) as s:
+            if port == 587:
+                s.starttls()
+            if user:
+                s.login(user, e["CG_SMTP_PASSWORD"])
+            s.send_message(m)
+        print(f"== notified {', '.join(a.notify)}", flush=True)
+    except Exception as err:  # noqa: BLE001
+        print(f"== could not send the notification: {type(err).__name__}: {err}", flush=True)
+
+
+if a.notify_test:
+    notify("test", f"Test from collect_play.py on {socket.gethostname()}, session {Path(a.out).resolve()}.")
+    sys.exit(0)
+
+
+def _signal(num, _frame):
+    raise SystemExit(f"terminated by {signal.Signals(num).name}")
+
+
+signal.signal(signal.SIGTERM, _signal)
+signal.signal(signal.SIGHUP, _signal)
 
 out = Path(a.out)
 out.mkdir(parents=True, exist_ok=True)
@@ -47,14 +95,32 @@ env = FilteredCloudGripperWrapper(CloudGripperEnv(max_delta=PLAY_MAX_DELTA, dwel
                                   log_path=str(out / "blocked.jsonl"))
 view = SessionView(env, out / f"video_{seed}", window=not a.no_window)
 rec = Recorder(env, out)
-reason = "interrupted"
+reason, detail = "interrupted", ""
 try:
     env.reset()
     prim = Primitives(env, on_step=lambda label, blocked: (view.show(label, blocked), rec.step(label, blocked)))
     print(f"seed {seed}", flush=True)
     reason = collect(prim, rec, out, a.episodes, np.random.default_rng(seed))
+except KeyboardInterrupt:
+    reason = "interrupted (Ctrl-C)"
+    raise
+except SystemExit as err:
+    reason = str(err)
+    raise
+except BaseException:
+    reason, detail = "crashed", traceback.format_exc()
+    raise
 finally:
-    view.close(save_pose=True)
-    env.close()
-    print(f"== collection: {reason}", flush=True)
+    try:
+        view.close(save_pose=True)
+        env.close()
+    finally:
+        print(f"== collection: {reason}", flush=True)
+        if reason != "done":
+            log = out / "session.jsonl"
+            tail = "".join(log.read_text().splitlines(True)[-15:]) if log.exists() else "(no session.jsonl)"
+            done = len(list((out / "episodes").glob("ep_*/steps.npz"))) if (out / "episodes").exists() else 0
+            notify(f"collection stopped: {reason[:80]}",
+                   f"Reason: {reason}\n\nSession: {out.resolve()} on {socket.gethostname()}, seed {seed}\n"
+                   f"Complete episodes in the session: {done}\n\n{detail}\nLast session.jsonl lines:\n{tail}")
 sys.exit(0 if reason == "done" else 1)

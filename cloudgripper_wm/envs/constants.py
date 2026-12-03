@@ -18,4 +18,4 @@ WORKSPACE_BOUNDS = (0.0, 1.0)
 # the same physical distance per step on every axis (14 mm in x, y; 6.5 mm of tip height; 45 deg; the gripper opens
 # or closes in one step). 0.05 on every axis made a pick-and-place about 155 steps, these make it about 30.
 # Pass it as CloudGripperEnv(max_delta=PLAY_MAX_DELTA); do not mix datasets collected with different limits.
-PLAY_MAX_DELTA = (0.1, 0.1, 0.25, 0.25, 0.75)
+PLAY_MAX_DELTA = (0.1, 0.1, 0.25, 0.25, 0.9)  # gripper 0.9 (was 0.75, Kei 2026-12-03): every GRIP_LEVELS change in one step

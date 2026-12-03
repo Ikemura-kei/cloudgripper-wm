@@ -726,7 +726,7 @@ offset with a fixed and a turning part, tip heights). Every constant is in the f
 
 `Primitives(env)` on a `FilteredCloudGripperWrapper`: `push`, `reset_objects`, `grasp` / `place` / `pick_place`,
 `cube_into_slot`, `rope_drag`. Each is a list of absolute moves, sent through `env.step` as delta actions within the
-per-axis step limit `constants.PLAY_MAX_DELTA` (x, y 0.1; height 0.25; rotation 0.25; gripper 0.75), the interface
+per-axis step limit `constants.PLAY_MAX_DELTA` (x, y 0.1; height 0.25; rotation 0.25; gripper 0.9, so every level change is one step), the interface
 the world model uses; the collision filter judges every step; a blocked move gives the primitive up (arm to the top height, returns False) and the caller
 picks the next one. Written for cell 20; heights, approach distance and waiting times are first guesses.
 In play (`Primitives.rng`, set by `collect`; Kei, 2026-11-27: varied actions for the world model) each move draws its
@@ -734,6 +734,8 @@ step limit (0.3 to 1 times the env's, `STEP_SCALE`), each step's moving axes are
 lands on the target; the gripper is binary, Kei: always all of it in a move's first step), and neighbouring moves at the top height on different axes (gripper, turn, x/y) are merged half
 the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need the env's limit raised. Without rng
 (supervised runs, tests): equal steps, one axis group a move.
+The gripper takes only `GRIP_LEVELS` (Kei, 2026-12-03): 0.1 closed, 0.45 rope grasp, 0.6 rope fallback and pan handle,
+0.825 open, 1.0 wide clamp; `goto` raises on any other value.
 
 - `reset_objects` is a closed-loop planner (Kei, 2026-11-30: reset problem solving must be automatic for most scenes,
   not solved case by case; before, each failed scene got its own rule). One action at a time for the first object
@@ -767,7 +769,7 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   On the robot the round part did not lift (prim_27: rose 5 px, the lift check let go), so `slide(name, direction,
   mm)` (Kei, 2026-11-27) clamps it where it lies and slides it along the glass; `reset_objects` slides a pan it can
   neither carry nor push 20 mm towards the centre first. No handle seen in the mask: round part only.
-  The handle is tried at the usual opening, then at `PAN_HANDLE_OPEN` 0.6 and 0.55 (play_1 episodes 9-10: with the pan
+  The handle is tried at the usual opening, then at `PAN_HANDLE_OPEN` 0.6 (0.55 dropped for GRIP_LEVELS) (play_1 episodes 9-10: with the pan
   8.5 mm from the frame the frame-side tip came down on the frame; at 7 mm, episode 11, nothing fits: a person).
   A clamp may also take the round part off its centre (`PAN_OFFSET_MM` 1.5 and 3 mm, Kei 2026-11-30,
   assets/pan_grasp.png): the chord between the tips is shorter than the diameter, so the wide-open tips fit where a
@@ -777,8 +779,8 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   also carried to a free spot, the rope dragged away; predicted by shifting its outline, ranked by spots freed, the
   best asked of the filter first. Then the grasp is tried once more (`make_room` rounds, default 1). Kei,
   2026-11-27: clear the space near the pan first.
-- A grasp closes, eases off by `RECLOSE_EASE` and closes again (a fresh command to a gripper stopped by a wide
-  object), then checks in the top view that the object rose with the lift (`LIFT_RISE_PX`); if not, it opens (which
+- A grasp closes and sends the closed command again as one zero step (`_reclose`; a fresh command to a gripper stopped
+  by a wide object; was an ease-off to 0.15, not a level), then checks in the top view that the object rose with the lift (`LIFT_RISE_PX`); if not, it opens (which
   clears "holding") and gives up. Before lowering what is held (`place`, `cube_into_slot`) `_still_held` checks that
   it moved with the carry in the top view (`DROP_PX`); if it was dropped, "holding" is cleared and nothing is
   lowered. Why: prim_21 (2026-11-26) the slot slipped out on the lift, "holding slot" stayed, the filter ignored the
@@ -836,7 +838,10 @@ the time, never into a height change. Larger steps than `PLAY_MAX_DELTA` need th
   cubes only (`PLAY_CARRY`) until the slot and pan grasps have run supervised; targets keep objects EDGE_MM + 5 mm
   from the frame. Pushes (up to 8 directions per object), and rope drags are offered only when they fit as
   the scene is now; a cube in the notch is lifted out, pushed out `PLAY_NOTCH_PUSH` (0.2) of the time when the push fits
-  (Kei, 2026-12-03) (play_1: three of five primitives were refused or stopped); about 0.3 s per draw.
+  (Kei, 2026-12-03) (play_1: three of five primitives were refused or stopped); about 0.3 s per draw. After a cube went
+  into the notch or onto the pan, or the rope onto the slot, the undo is held back for 0, 1 or 2 draws (`PLAY_HOLD`
+  0.4/0.3/0.3, Kei 2026-12-03: play_3 always undid it next). The rope is let go at `ROPE_OPEN` (play_3: opened fully
+  next to the frame, blocked, the rope was lifted and dropped 4 times).
 - `rope_onto_slot` / `rope_off_slot` (2026-12-01): the rope grasped at any part (the spot nearest the slot first; a
   straight grasp anywhere before a turned one, the rope's outline 0.5 mm larger when planning: it jitters between
   looks), turned along the notch and let go just above the slot; off: raised and carried 30 or 20 mm, the carry
@@ -883,12 +888,15 @@ unfit scene is saved to `reset_scenes/ep_NNNNN_before.npz`, and `_after.npz` whe
 self-check at the start, every 15 episodes and after a surprise (`Primitives.surprise`: not lifted, dropped, closed
 on nothing), once more on failure, then stop. A stop raises the arm, opens the gripper and returns the reason. Only
 the primitives' steps are recorded. `scripts/data/collect_play.py --out SESSION --episodes N [--seed S] [--no-window]`
-runs it (continues a session's episode numbers). The session folder holds per episode the camera frames at full size
+runs it (continues a session's episode numbers); `--notify ADDR` emails ADDR when it ends other than done (SMTP from
+`CG_SMTP_*` environment variables; `--notify-test` checks them). Top frames are saved at 640x360 (`TOP_SAVE`, since play_4). The session folder holds per episode the camera frames at full size
 (top, fisheye base and the base rectified as the tracker sees it, `NNNN_base_rect.jpg`, Kei 2026-11-27; JPEG 95), steps.npz (commanded pose per frame, executed delta per step), diag.jsonl (per step:
 label, requested and executed action, the collision filter's verdict, held, commanded and reported pose) and the
 tracker's states with masks per frame. A step the filter blocked is in diag.jsonl only (zero action, unchanged scene;
 Kei, 2026-11-27: not in the training data), plus session.jsonl and the self-checks. `scripts/data/play_to_lance.py
 OUT.lance SESSION...` (own uv environment: stable-worldmodel[data] from the parent repo's checkout) writes the training
 data, frames and steps only: pixels, pixels_base (the rectified base frame), state, action (NaN on an episode's last frame); checked to load
-with `swm.data.load_dataset` at full size. `tests/test_play.py` (the Lance test skips where lancedb is missing).
+with `swm.data.load_dataset` at full size. For the benchmark's training (LeWM and the rest, as for LIBERO):
+`lwm_benchmark.data.cloudgripper_export` in the parent repo writes HDF5 (128 px centre squares as JPEG, `pixels` = top,
+`base_pixels`; action = four arm deltas + gripper level index). `tests/test_play.py` (the Lance test skips where lancedb is missing).
 Not yet run on the robot.
