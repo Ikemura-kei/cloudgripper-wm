@@ -701,6 +701,10 @@ def test_play_draws_the_new_primitives(prim):
     prim.failed = {("cube_off_pan", "cube_blue"), ("rope_off_slot", "rope")}
     kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
     assert not kinds["cube_off_pan"] and not kinds["rope_off_slot"], kinds  # not again in this episode
+    prim.failed = {("cube_onto_pan", "cube_blue")} | {(k, o) for k, o in prim.failed}  # any primitive, not only undos
+    prim.scene["cube_blue"] = _obj(0.3, 0.42, 10, 10)
+    kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
+    assert not kinds["cube_onto_pan"], kinds
     # a cube seated in the notch: the rope is not put over it (prim_39: it hid the cube from both views)
     prim.failed = set()
     prim.scene["cube_blue"] = SimpleNamespace(status="stacked", on="slot", height_mm=10, footprint_xy=None, inferred_xy=(0.6, 0.35), in_notch=True)

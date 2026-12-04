@@ -134,7 +134,7 @@ PLAY_OBJECTS = dict(cube_blue=2, cube_white=2, slot=0.5, pan=1, rope=1)  # play:
                    # cube grasps against 23 pushes and slides. The slot's one play primitive is a push: 11 of ~40)
 PLAY_RESTORE = 0.6  # play: when a cube is in the notch or on the pan, or the rope over the slot, the primitive that takes
                     # it off is drawn first this often (Kei, 2026-12-02: play_2's white cube stayed in the slot for 9
-                    # episodes); one that failed is not drawn again in that episode (`failed`)
+                    # episodes); nothing that failed is drawn again in that episode (`failed`)
 PLAY_HOLD = (0.4, 0.3, 0.3)  # play: after a cube went into the notch or onto the pan, or the rope onto the slot, 0, 1 or 2
                              # primitives drawn before the one that undoes it can be (Kei, 2026-12-03: visit those states
                              # while other things move; play_3 always undid it next)
@@ -805,7 +805,9 @@ class Primitives:
         # 2026-11-27: with the kind first, play_1 episode 5 moved only the white cube, the one carried object)
         obj = lambda k, a: "rope" if k.startswith("rope") else a[0]
         undo = ("cube_out_of_slot", "cube_off_pan", "rope_off_slot")
-        pool = [(k, a) for k in PLAY_WEIGHTS for a in cand[k] if not (k in undo and (k, obj(k, a)) in self.failed)]
+        # nothing that failed in this episode is drawn again (play_4 episodes 139-168, 2026-12-04: in a cluttered scene
+        # the same refused grasp was drawn up to 3 times an episode, and 9 of 40 episodes recorded no step)
+        pool = [(k, a) for k in PLAY_WEIGHTS for a in cand[k] if (k, obj(k, a)) not in self.failed]
         held_back = [(k, a) for k, a in pool if k not in undo] if self.hold > 0 else pool
         self.hold = max(0, self.hold - 1)
         pool = held_back or pool  # nothing else to do: the undo after all
