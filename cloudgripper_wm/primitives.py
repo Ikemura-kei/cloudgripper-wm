@@ -701,7 +701,11 @@ class Primitives:
         the tips fit, so a rope with any part well inside is fine). On problems the caller runs reset_objects (it fixes
         what is named here, checking again after each), then stops for a person if problems are left."""
         from cloudgripper_wm.perception.scene_tracker import INVENTORY  # here: that module loads torch
-        if not (self.goto("scene check: up", z=1.0) and self.goto("scene check: park", x=PARK[0], y=PARK[1])):
+        park = lambda: self.goto("scene check: up", z=1.0) and self.goto("scene check: park", x=PARK[0], y=PARK[1])
+        # blocked: look again from here, then once more (play_4 episodes 97 and 129, 2026-12-04: a cube on the glass,
+        # lost from below, read as stacked on the slot, 26 mm, above the tips at the top height; the look that would
+        # have found it comes after the park)
+        if not park() and (self.env.look_again() is None or not park()):
             return ["could not park: the filter blocked the move"]
         states, problems = self.env.look_again(), []
         for name in INVENTORY:

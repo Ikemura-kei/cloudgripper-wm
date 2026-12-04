@@ -460,6 +460,24 @@ def test_scene_check(prim):
     assert [p.split(":")[0] for p in prim.scene_check()] == ["rope"]
 
 
+def test_park_blocked_by_a_misread_looks_again(prim):
+    """play_4 episodes 97, 129: a cube on the glass read as stacked on the slot (26 mm) blocks the park at the top
+    height; looking again from where the arm is finds it, and the park goes through."""
+    prim.scene.update(cube_blue=_obj(0.4, 0.4, 15, 15), cube_white=_obj(0.5, 0.6, 15, 15), slot=_obj(0.5, 0.68, 15, 16, 25.5),
+                      pan=_obj(0.35, 0.6, 20, 7), rope=_obj(0.45, 0.3, 60, 8, 8))
+    found = prim.scene["cube_white"]
+    misread = SimpleNamespace(status="stacked", on="slot", in_notch=False, notch_share=0.0, height_mm=10, inferred_xy=None)
+    assert prim.goto("away from the park", x=0.5, y=0.4)
+    prim.scene["cube_white"] = misread
+    looks = []
+    prim.env._tracker.refresh = lambda b, t: (looks.append(1), prim.scene.update(cube_white=found), prim.scene)[2]
+    assert prim.scene_check() == [] and len(looks) == 2  # the look after the blocked park, then the usual one
+    prim.goto("away from the park", x=0.5, y=0.4)
+    prim.scene["cube_white"] = misread
+    prim.env._tracker.refresh = lambda b, t: prim.scene  # still misread: a stop, as before
+    assert prim.scene_check() == ["could not park: the filter blocked the move"]
+
+
 def test_random_primitive(prim):
     """The object first, by PLAY_OBJECTS among those with a candidate, then its kind by PLAY_WEIGHTS; targets keep clear of the
     frame."""
