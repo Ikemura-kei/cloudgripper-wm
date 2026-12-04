@@ -49,6 +49,10 @@ p.add_argument("--robot", default="robot20")
 p.add_argument("--out", required=True)
 p.add_argument("--episodes", type=int, required=True)
 p.add_argument("--seed", type=int, default=None, help="default: from the clock (logged)")
+p.add_argument("--kind", choices=("play", "cover", "shape"), default="play",
+               help="cover / shape: workspace-coverage / shape episodes (cloudgripper_wm/cover.py)")
+p.add_argument("--cover-from", nargs="*", default=[], metavar="SESSION",
+               help="--kind cover: sessions whose arm poses count as visited (the --out session always does)")
 p.add_argument("--no-window", action="store_true", help="no live window (the video is still written)")
 p.add_argument("--notify", action="append", default=[], metavar="ADDR", help="email ADDR if the collection does not finish")
 p.add_argument("--notify-test", action="store_true", help="send a test email to --notify and exit")
@@ -103,7 +107,7 @@ try:
     env.reset()
     prim = Primitives(env, on_step=lambda label, blocked: (view.show(label, blocked), rec.step(label, blocked)))
     print(f"seed {seed}", flush=True)
-    reason = collect(prim, rec, out, a.episodes, np.random.default_rng(seed))
+    reason = collect(prim, rec, out, a.episodes, np.random.default_rng(seed), kind=a.kind, cover_from=a.cover_from)
 except KeyboardInterrupt:
     reason, detail = "interrupted (Ctrl-C)", traceback.format_exc()  # where it was: a stall shows its place
     raise

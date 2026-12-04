@@ -99,10 +99,19 @@ class Recorder:
         return self.n
 
 
-def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_every: int = CHECK_EVERY) -> str:
+def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_every: int = CHECK_EVERY, kind: str = "play",
+            cover_from=()) -> str:
     """Run `episodes` play episodes into `out` (continuing the episode numbers already there). `check(prim, out=DIR)`
     is the self-check (default `self_check.self_check`, against the robot's reference in git; DIR keeps its
-    pictures and log); it returns (status, lines). Returns "done" or the reason it stopped."""
+    pictures and log); it returns (status, lines). Returns "done" or the reason it stopped.
+    kind "cover" / "shape" (Kei, 2026-12-04; cloudgripper_wm/cover.py): 1 to 3 primitives, then the empty arm through
+    the least-visited cells (counted over the sessions `cover_from`, `out` included) / along shapes, up to
+    cover.SEGMENT_STEPS steps an episode."""
+    from cloudgripper_wm import cover as cv
+    occ = None
+    if kind == "cover":
+        occ = cv.Occupancy(prim.u._x_range, prim.u._y_range)
+        n_seen = occ.add_sessions({Path(d).resolve() for d in (*cover_from, out)})
     if check is None:
         from cloudgripper_wm.self_check import self_check as check
     out = Path(out)
@@ -139,7 +148,7 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
     from cloudgripper_wm.primitives import PLAY_HOLD
     prim.rng = rng  # varied step sizes and merged moves (Primitives.goto, _run; Kei, 2026-11-27)
     first = len(list((out / "episodes").glob("ep_*")))
-    log("session", episodes=episodes, first=first)
+    log("session", episodes=episodes, first=first, kind=kind, **({"cover_from": [str(d) for d in cover_from], "poses_counted": n_seen} if occ else {}))
     due = "start"
     for ep in range(first, first + episodes):
         if due:
@@ -161,8 +170,9 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
                 return stop("scene not fit after a reset: " + "; ".join(hard))
         rec.start(ep)
         prim.failed = set()  # what failed is drawn first again only in the next episode (PLAY_RESTORE)
-        k = int(rng.integers(EPISODE_PRIMITIVES[0], EPISODE_PRIMITIVES[1] + 1))
-        log("episode", episode=ep, primitives=k)
+        lo, hi = EPISODE_PRIMITIVES if kind == "play" else cv.COVER_PRIMITIVES
+        k = int(rng.integers(lo, hi + 1))
+        log("episode", episode=ep, primitives=k, kind=kind)
         done = 0
         while done < k and rec.n < MAX_STEPS:
             pick = prim.random_primitive(rng)
@@ -180,6 +190,11 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
             done += 1
             if prim.surprise:
                 due = f"surprise: {prim.surprise}"
+        if kind != "play" and not due:  # a surprise: the self-check first, no segment
+            prim.goto(f"{kind}: up", z=1.0)
+            n0 = rec.n
+            got = cv.cover(prim, rec, rng, occ) if kind == "cover" else cv.shape(prim, rec, rng)
+            log(kind, episode=ep, steps=rec.n - n0, **({"waypoints_reached": got} if kind == "cover" else {"shapes": got}))
         log("episode_end", episode=ep, steps=rec.end(), primitives=done)
         if not due and (ep - first + 1) % check_every == 0:
             due = f"every {check_every} episodes"

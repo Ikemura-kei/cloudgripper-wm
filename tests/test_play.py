@@ -127,3 +127,34 @@ def test_unfit_scene_is_saved(setup):
     scene["pan"] = SimpleNamespace(status="unaccounted", on=None, height_mm=7, inferred_xy=None, footprint_xy=None)
     collect(prim, rec, out, 1, np.random.default_rng(4), check=lambda p, ref=None, out=None: ("pass", ["ok"]))
     assert sorted(p.name for p in (out / "reset_scenes").glob("*.npz")) == ["ep_00000_after.npz", "ep_00000_before.npz"]
+
+
+def test_cover_and_shape_episodes(setup):
+    """Kei, 2026-12-04: coverage / shape episodes, recorded like play; cover goes to the least-visited cells."""
+    from cloudgripper_wm import cover as cv
+    prim, rec, scene, out = setup
+    check = lambda p, ref=None, out=None: (Path(out).mkdir(parents=True), ("pass", ["ok"]))[1]
+    for kind in ("cover", "shape"):
+        assert collect(prim, rec, out, 2, np.random.default_rng(7), check=check, kind=kind) == "done"
+    eps = sorted((out / "episodes").glob("ep_*"))
+    assert len(eps) == 4
+    events = [json.loads(l) for l in (out / "session.jsonl").read_text().splitlines()]
+    segs = [e for e in events if e["event"] in ("cover", "shape")]
+    assert [e["event"] for e in segs] == ["cover", "cover", "shape", "shape"] and all(e["steps"] > 0 for e in segs)
+    for ep in eps:
+        z = np.load(ep / "steps.npz")
+        assert z["state"].shape == (len(z["action"]) + 1, 5) and len(z["action"]) >= cv.SEGMENT_STEPS - 1
+        assert np.all(np.abs(z["action"][:, :2]) <= 0.1 + 1e-6)  # play's step limit
+    # the coverage episodes reach more cells than the play-like start alone would: low z and both x halves
+    st = np.concatenate([np.load(e / "steps.npz")["state"] for e in eps[:2]])
+    assert st[:, 2].min() < 0.5 and st[:, 0].min() < 0.4 and st[:, 0].max() > 0.6
+    # least visited first: an empty grid but one cell targets the others
+    occ = cv.Occupancy((0.05, 0.95), (0.05, 0.95))
+    occ.counts[:] = 5
+    occ.counts[0, 5, 3] = 0
+    assert occ.cell(occ.target(np.random.default_rng(0))) == (0, 5, 3)
+    for kind in cv.SHAPES:  # shapes stay in the workspace, points close enough for one step each
+        pts = cv.shape_points(kind, np.random.default_rng(1), (0.05, 0.95), (0.05, 0.95))
+        assert pts[:, :2].min() >= 0.05 - 1e-9 and pts[:, :2].max() <= 0.95 + 1e-9 and 0 <= pts[:, 2].min()
+        if kind != "box":
+            assert np.abs(np.diff(pts[:, :2], axis=0)).max() <= 0.1
