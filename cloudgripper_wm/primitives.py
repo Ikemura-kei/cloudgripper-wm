@@ -310,8 +310,7 @@ class Primitives:
                 delta = np.clip(delta * self.rng.uniform(1 - STEP_NOISE, 1 + STEP_NOISE, 5), -self.u.max_delta, self.u.max_delta)
             delta[4] = np.clip(target[4] - self.u._target_pos[4], -self.u.max_delta[4], self.u.max_delta[4])
             # wait long enough for the arm to arrive before the next picture: the filter trusts the commanded pose
-            wait, self.u.dwell_time = self.u.dwell_time, (0.5 + 4 * float(np.hypot(*delta[:2])) + 2 * abs(float(delta[2]))
-                                                          + abs(float(delta[3])) + (0.5 if abs(delta[4]) > 1e-4 else 0)) * wait_scale(self.u)
+            wait, self.u.dwell_time = self.u.dwell_time, step_wait(self.u, delta)
             before = self.env.n_blocked
             try:
                 self.env.step(delta)
@@ -1521,6 +1520,13 @@ class Primitives:
         return self._rope_grasp("rope off slot", p, rot, k, grip) \
             and self._run("rope off slot", [("raise", dict(z=1.0)), ("away from the slot", self._cmd(q, rot)), ("put down", dict(z=0.0))]) \
             and self._let_go("rope off slot") and self.goto("rope off slot: up", z=1.0)
+
+
+def step_wait(u, delta) -> float:
+    """Seconds to wait after sending `delta` before the picture: the arm's travel, plus 0.5 s for a gripper change.
+    Play's timing; a planner stepping the env itself must use it too, or its pictures show the arm mid-move."""
+    return (0.5 + 4 * float(np.hypot(*delta[:2])) + 2 * abs(float(delta[2])) + abs(float(delta[3]))
+            + (0.5 if abs(delta[4]) > 1e-4 else 0)) * wait_scale(u)
 
 
 def wait_scale(u) -> float:
