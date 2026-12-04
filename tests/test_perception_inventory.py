@@ -290,3 +290,28 @@ def test_top_track_that_left_its_object_is_found():
     tr.top.masks["slot"] = m((720, 1280), 40, 300, 60)
     box = tr._top_box_if_drifted("slot")
     assert box is not None and box[0] < 300 < box[2] and box[1] < 330 < box[3]
+
+
+def test_handoff_finds_a_cube_read_as_on_the_slot():
+    """play_4 episodes 96 and 128 (2026-12-04): the white cube on the glass beside the slot, lost from below, touched
+    the slot from above and read as "stacked" on it (26 mm) until the next park, and blocked the park. A stacked cube
+    outside the notch is prompted from below too, and a 34 x 42 px mask (a side seen off the image centre) is kept."""
+    import contextlib
+    from types import SimpleNamespace
+    tr = st.SceneTracker.__new__(st.SceneTracker)
+    tr.H, tr._tried, tr._ctx = np.eye(3), {}, contextlib.nullcontext
+    tr.x0, tr.y0, tr.x1, tr.y1 = 100, 50, 600, 450
+    prompts, removed, updates = [], [], []
+    mask = np.zeros((480, 640), bool); mask[200:242, 300:334] = True
+    tr.base = SimpleNamespace(n=10, add=lambda n, points: prompts.append((n, points[0])), track=lambda: {"cube_white": mask},
+                              remove=removed.append)
+    tr._update = lambda: updates.append(1)
+    top = np.zeros((720, 1280), bool); top[210:230, 305:325] = True
+    tr.states = {n: st.ObjectState(n, "on_glass") for n in st.INVENTORY}
+    tr.states["cube_white"] = st.ObjectState("cube_white", "stacked", on="slot", mask_top=top)
+    grey = np.full((480, 640, 3), 140, np.uint8)  # the white cube from below: grey, unsaturated
+    tr._handoff(grey)
+    assert [n for n, _ in prompts] == ["cube_white"] and removed == [] and updates == [1]
+    tr.states["cube_white"].in_notch, tr._tried = True, {}  # in the notch the slot hides it: not prompted
+    tr._handoff(grey)
+    assert len(prompts) == 1

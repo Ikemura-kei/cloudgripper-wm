@@ -228,11 +228,10 @@ def assign_inventory(cands: list[dict], wanted: set[str]) -> dict[str, int]:
             if kind in gates and not gates[kind](*c["hsv"]):
                 continue  # a slot on its side has about the pan's outline: the colour must agree
             if kind == "cube":
-                h, sat, val = c["hsv"]
                 # ponytail: fixed colour gates for today's paint and lighting (blue cube 110/110/57, white cube
                 # 80/14/94, grey robot blocks S 12 V 41-50). If lighting varies across cells, confirm a cube across
                 # two parking poses instead: robot parts move with the arm, objects do not.
-                name = "cube_blue" if 95 <= h <= 130 and sat > 60 else "cube_white" if sat < 45 and val > 65 else None
+                name = _base_cube_name(c["hsv"])
             if name in wanted and (name not in best or d < best[name][0]):
                 best[name] = (d, i)
     out = {n: i for n, (_, i) in best.items()}
@@ -245,6 +244,12 @@ def assign_inventory(cands: list[dict], wanted: set[str]) -> dict[str, int]:
         if len(left) == 1:
             out[name] = left[0]
     return out
+
+
+def _base_cube_name(hsv) -> str | None:
+    """Which cube a base-view colour is, or None (grey robot blocks: S 12, V 41-50)."""
+    h, sat, val = hsv
+    return "cube_blue" if 95 <= h <= 130 and sat > 60 else "cube_white" if sat < 45 and val > 65 else None
 
 
 def _top_cube_name(hsv, in_container: bool = False) -> str | None:
@@ -377,7 +382,12 @@ class SceneTracker:
         fast path between two refresh() calls; untested on real drops before 2026-11-23's live run."""
         prompted = False
         for name, s in self.states.items():
-            if s.status != "off_glass" or not name.startswith("cube") or self.base.n - self._tried.get(name, -99) < 5:
+            # also a cube "stacked" outside the notch: touching another object in the top view is all that says
+            # (play_4 episodes 96, 128, 2026-12-04: the white cube on the glass beside the slot, lost from below, read
+            # as on the slot until the next park, 26 mm, and blocked the park itself). In the notch the slot hides it.
+            lost = s.status == "off_glass" or (s.status == "stacked" and not getattr(s, "in_notch", False))
+            if not lost or not name.startswith("cube") or s.mask_top is None or not s.mask_top.any() \
+                    or self.base.n - self._tried.get(name, -99) < 5:  # hidden from above too (73c568c): nowhere to prompt
                 continue
             self._tried[name] = self.base.n
             prompted = True
@@ -388,11 +398,9 @@ class SceneTracker:
             with self._ctx():
                 self.base.add(name, points=[(px, py)])
                 m = self.base.track()[name]
-            ok = False
-            if m.sum() > 300:
-                sh, lo, so, pieces = shape_features(m)
-                hsv = tuple(np.median(cv2.cvtColor(base_bgr, cv2.COLOR_BGR2HSV)[m], 0))
-                ok = assign_inventory([dict(short=sh, long=lo, solidity=so, pieces=pieces, hsv=hsv)], {name}) == {name: 0}
+            # the per-step test (cube_like), not the start's template: off the image centre the base camera sees a
+            # side too, and the 42 px long white cube beside the slot (play_4 episode 128) failed the template's 41.4
+            ok = m.sum() > 300 and cube_like(m) and _base_cube_name(tuple(np.median(cv2.cvtColor(base_bgr, cv2.COLOR_BGR2HSV)[m], 0))) == name
             if not ok:
                 self.base.remove(name)
         if prompted:  # only then: a second update of the same pictures would believe a doubted notch cube (play_1 episode 6)
