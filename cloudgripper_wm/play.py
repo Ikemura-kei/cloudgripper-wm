@@ -228,7 +228,7 @@ def _collect_task(prim, rec, task, demos: int, ep: int, check_every: int, log, s
             prim.failed = set()
             rec.start(ep)
             log("episode", episode=ep, kind="arrange", task=task["name"])
-            left = prim.arrange(task["layout"])  # ends parked, looked at
+            left = prim.arrange(task["layout"])  # ends where its last move left the arm (it looks from the raised arm)
             log("episode_end", episode=ep, steps=rec.end(), kind="arrange", left=left)
             ep += 1
             hard = [p for p in left if not p.startswith("rope")]
@@ -237,6 +237,7 @@ def _collect_task(prim, rec, task, demos: int, ep: int, check_every: int, log, s
         if hard:
             save_scene(f"ep_{ep - 1:05d}_arrange_left")
             return stop("arrange left: " + "; ".join(hard))
+        prim.scene_check()  # every demo starts parked (Kei, 2026-12-11; demos_3: reach started where the last one ended)
         start = {n: copy.copy(s) for n, s in prim.env.states.items()}
         if task["reached"](start, start):  # the goal already met at the start: no demo (demos_1 rope_end_to_spot
             # episodes 10 and 12, 2026-12-11: the roomy layout's rope end is 15 mm from the spot, inside ROPE_GOAL_MM 20)

@@ -14,7 +14,7 @@ from cloudgripper_wm.envs.constants import PLAY_MAX_DELTA
 from cloudgripper_wm.envs.filtered_wrapper import FilteredCloudGripperWrapper
 from cloudgripper_wm.envs.robot_pool import RobotPool
 from cloudgripper_wm.play import Recorder, collect
-from cloudgripper_wm.primitives import Primitives
+from cloudgripper_wm.primitives import PARK, Primitives
 
 
 def _obj(x, y, w_mm, h_mm, l_mm=None):
@@ -213,7 +213,9 @@ def test_task_demos(tmp_path, layout, name):
         assert [e["kind"] for e in ends] == ["arrange", "task"] and ends[0]["left"] == []
         assert ends[1]["reached"] and ends[1]["steps"] > 0
         assert sorted(p.name for p in (tmp_path / "episodes").glob("ep_*")) == ["ep_00000", "ep_00001"]
-        last = json.loads((tmp_path / "episodes/ep_00001/diag.jsonl").read_text().splitlines()[-1])["label"]
+        rows = [json.loads(l) for l in (tmp_path / "episodes/ep_00001/diag.jsonl").read_text().splitlines()]
+        assert np.allclose(np.subtract(rows[0]["commanded"][:2], rows[0]["executed"][:2]), PARK, atol=1e-6)  # starts parked
+        last = rows[-1]["label"]
         assert last == "reach" if name == "reach" else last.startswith("scene check")  # demos end parked, reach at its goal
     finally:
         env.close()
