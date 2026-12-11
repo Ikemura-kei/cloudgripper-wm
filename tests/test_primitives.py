@@ -995,3 +995,27 @@ def test_arrange_turns_the_slot():
     _, after, moves = rr.replay(start, say=False, target=goal)
     assert any(m.startswith("turn slot") for m in moves), moves
     assert not any(a.startswith("slot") for a in after), (after, moves)
+
+
+def test_arrange_carries_the_slot():
+    """arrange carries the slot to its place, turned on the way (Kei, 2026-12-11): 40 mm off and 50 deg turned, one
+    carry by the wall that can open at the place (the other's tip comes down by the frame); the mock moves the held
+    slot rigidly with the tips."""
+    import importlib.util
+    from pathlib import Path
+    here = Path(__file__).parent / "data/arrange"
+    spec = importlib.util.spec_from_file_location("reset_replay", here.parents[1].parent / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    from cloudgripper_wm.perception.scene_tracker import load_states
+    goal = load_states(here / "target_spread.npz")
+    start = rr.load_scene(here / "target_spread.npz")
+    for o in start.values():
+        o.mask_top = o.top_ref_mask = None  # as arrange_video: the mock does not move masks (the lift check)
+    s = start["slot"]
+    c, t = np.asarray(s.footprint_xy, float).mean(0), np.radians(-50)
+    R = np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])
+    v = np.array([-1, -0.2]) / np.hypot(1, 0.2) * 40 * cf.MM
+    s.footprint_xy, s.xy = (np.asarray(s.footprint_xy) - c) @ R.T + c + v, (np.asarray(s.xy) - c) @ R.T + c + v
+    _, after, moves = rr.replay(start, say=False, target=goal)
+    assert moves == ["grasp slot", "place"] and not after, (moves, after)

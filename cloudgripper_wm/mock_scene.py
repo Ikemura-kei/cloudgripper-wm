@@ -301,13 +301,21 @@ def follow(p: Primitives, scene: dict, push_off: bool = True) -> None:
     p.push = lambda n, d, mm, **kw: (ok := push(n, d, mm, **kw)) and (shove(n, unit(d) * mm * PUSH_SHARE * cf.MM, turns=True) or True) or ok
     p.slide = lambda n, d, mm: (ok := slide(n, d, mm)) and (shove(n, unit(d) * mm * cf.MM) or True) or ok
 
-    def place_(xy, tip_mm=None):
+    def place_(xy, tip_mm=None, rot=None):
         held = [n for n in p.env.held if n in scene]
-        ok = place(xy, tip_mm)
+        ok = place(xy, tip_mm, rot=rot)
         if ok and held and (scene[held[0]].xy is None or scene[held[0]].status == "stacked"):  # lifted out of the notch or off the pan: on the glass at xy
             s = scene[held[0]]
             s.status, s.on, s.xy = "on_glass", None, np.asarray(xy, float)
             s.footprint_xy = s.xy + np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * CUBE_MM / 2 * cf.MM
+        elif ok and held and "pose" in clamp:  # rigid with the tips: turned about where they hold it, then carried
+            # (2026-12-11: the slot is held on one wall, off its centre; was its centre set to xy)
+            g, now, s = clamp["pose"], p.u._target_pos, scene[held[0]]
+            t = float(cf.turned(now[3])) - float(cf.turned(g[3]))
+            m = np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])
+            c0, c1 = (np.vstack(cf.finger_polys(q)).mean(0) for q in (g, now))
+            s.footprint_xy = (np.asarray(s.footprint_xy) - c0) @ m.T + c1
+            s.xy = (np.asarray(s.xy) - c0) @ m.T + c1
         elif ok and held:
             move(held[0], np.subtract(xy, scene[held[0]].xy))
         return ok

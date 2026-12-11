@@ -468,6 +468,10 @@ def z_for_tip(mm: float) -> float:
     return float(np.interp(mm, t, z))
 
 
+def _rot2(a: float) -> np.ndarray:
+    return np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+
+
 def _rect_angle(footprint_xy) -> tuple[float, float]:
     """Direction (rad) of the fitted rectangle's long side in robot x, y, and its long / short ratio."""
     (_, _), (w, h), a = cv2.minAreaRect(np.float32(footprint_xy) * 1000)
@@ -587,10 +591,13 @@ class Primitives:
 
     def _let_go(self, name: str) -> bool:
         """Open the gripper here; if the filter blocks that (a tip would push a neighbour against the frame), go up
-        a step at a time and open as soon as it is allowed: the object drops from there (Kei, 2026-11-25)."""
+        a step at a time and open as soon as it is allowed: the object drops from there (Kei, 2026-11-25). The first
+        step is to just above the rope (tips at OVER_ROPE_TIP_MM; Kei, 2026-12-11, slot_carry_1: blocked by the rope
+        against the frame at the glass and at z 0.25, tips 7 mm on cell 20, the slot was let go from 13.5 mm)."""
         grip = ROPE_OPEN if self.env.held == ["rope"] else self.open  # play_3: opened fully, the rope's tips hit the frame (4x)
         while not self.goto(f"{name}: let go", grip=grip):
-            if self.u._target_pos[2] >= 1.0 or not self.goto(f"{name}: no room to open, up a step", z=min(1.0, float(self.u._target_pos[2]) + 0.25)):
+            z, over = float(self.u._target_pos[2]), z_for_tip(OVER_ROPE_TIP_MM)
+            if z >= 1.0 or not self.goto(f"{name}: no room to open, up a step", z=over if z < over - 1e-6 else min(1.0, z + 0.25)):
                 return False
         return True
 
@@ -1290,6 +1297,7 @@ class Primitives:
             return False
         rng0 = self.u._gripper_range
         self.u._gripper_range = (rng0[0], max(rng0[1], grip))  # the round-part grasp only: the env clips to the range
+        c0 = self._top_c(name) if lift else None
         try:
             ok = self._run(f"grasp {name}", [("up", dict(z=1.0)), ("open", dict(grip=grip)), ("turn", dict(rot=rot)),
                                               ("over it", self._cmd(c, rot)), ("down", dict(z=0.0)), ("close", dict(grip=self.closed))]) and self._reclose(f"grasp {name}")
@@ -1303,6 +1311,11 @@ class Primitives:
         if not lift:
             return ok
         before = self._top_c(name)
+        if c0 is not None and (before is None or np.hypot(*(before - c0)) > LIFT_RISE_PX):
+            # slot_carry_1 (2026-12-11): under the closed gripper the tracker lost the slot (its top mask jumped 190 px
+            # to a fragment a third its size), the rise read -4 px, and the lifted slot was let go from the top height
+            print(f"grasp {name}: top-view mask jumped at the close ({before}, was {c0.round()}), measuring from before the grasp", flush=True)
+            before = c0
         if ok and not self.goto(f"grasp {name}: lift", z=1.0):
             self._give_up(f"grasp {name}")
             return False
@@ -1409,15 +1422,15 @@ class Primitives:
         return cf.check([*shut[:2], float(self.u._target_pos[2]), *shut[3:]], shut, self.env.states, **held).allowed \
             and cf.check(shut, [*shut[:4], self.open], self.env.states, **held).allowed
 
-    def place(self, xy, tip_mm: float | None = None) -> bool:
-        """Carry what is held to tips position `xy`, lower (to the glass, or to tip_mm), let go, raise. xy None (no
-        free place): given up, what is held goes back where it was taken."""
+    def place(self, xy, tip_mm: float | None = None, rot: float | None = None) -> bool:
+        """Carry what is held to tips position `xy` (gripper at `rot`, default as it is), lower (to the glass, or to
+        tip_mm), let go, raise. xy None (no free place): given up, what is held goes back where it was taken."""
         if xy is None:
             print("place: no free place", flush=True)
             self._give_up("place")
             return False
-        rot = float(self.u._target_pos[3])
-        if tip_mm is None and self.env.held and self.env.held[0] in PLAY_CARRY:  # a cube turned 90 deg on the carry when
+        turned_by_caller, rot = rot is not None, float(self.u._target_pos[3]) if rot is None else rot
+        if tip_mm is None and not turned_by_caller and self.env.held and self.env.held[0] in PLAY_CARRY:  # a cube turned 90 deg on the carry when
             # only that way it can be lowered and the gripper opened at the bottom (demos_1 episode 14, 2026-12-11: no
             # room to open by the rope, let go a step up, the cube landed 1 mm from the frame and was later pushed onto it)
             opens = lambda r: self._lets_down(xy, r)
@@ -1435,6 +1448,31 @@ class Primitives:
             self._give_up("place")
             return False
         return self.goto("place: up", z=1.0)
+
+    def carry_to(self, name: str, xy, deg: float = 0.0, along_mm: float | None = None) -> bool:
+        """Lift `name` and put it down with its centre at `xy`, turned `deg` (counter-clockwise in robot x, y) on the
+        way: the gripper turns by deg at the top and the tips are aimed by where they hold it (Kei, 2026-12-11: the
+        slot can be carried too; slot_carry_1 lifted it from one wall and set it down within 2 to 5 px). Lifted, the
+        object turns with the tips (no TURN_OVER: that is a clamp sliding on the glass). The slot may go either way
+        round; what the gripper's range does not allow is left to arrange's next look. along_mm: the slot's wall (`grasp`)."""
+        s = self._on_glass(name)
+        if s is None or not self.grasp(name, along_mm=along_mm):
+            return False
+        pose = np.asarray(self.u._target_pos, float)
+        th0 = float(cf.turned(pose[3]))
+        tips = pose[:2] + np.asarray(cf.TOOL_OFFSET) + _rot2(th0) @ np.asarray(cf.TOOL_OFFSET_TURNING)
+        tips, rot = self._carry_aim(name, s, tips, pose[3], xy, deg)
+        return self.place(tips, rot=rot)
+
+    def _carry_aim(self, name: str, s, tips, rot0: float, xy, deg: float):
+        """carry_to's (tips position, rotation command): `s` held with the tips at `tips`, gripper at rot0."""
+        th0, lo, hi = float(cf.turned(rot0)), float(cf.turned(0.0)), float(cf.turned(1.0))
+        ways = [deg, deg - 180.0 * np.sign(deg)] if name == "slot" and deg else [deg]
+        a = next((np.radians(d) for d in ways if lo <= th0 + np.radians(d) <= hi), np.radians(deg))
+        r = np.linspace(0.0, 1.0, 1001)
+        rot = float(np.interp(th0 + a, cf.turned(r), r))  # clipped to the range
+        a = float(cf.turned(rot)) - th0
+        return np.asarray(xy, float) + _rot2(a) @ (np.asarray(tips, float) - np.asarray(s.xy, float)), rot
 
     def pick_place(self, name: str, xy) -> bool:
         if xy is None:

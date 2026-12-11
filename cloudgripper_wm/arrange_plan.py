@@ -224,6 +224,28 @@ def moves(p, T, tried, n, aside: bool, tol=None) -> list[Move]:
             label = f"arrange: carrying {n} to its place"
             if not tried(label) and _fits_at(p, n, _shifted(S, {n: to})):
                 out.append(Move(label, lambda: p.pick_place(n, goal), _shifted(S, {n: to}), n, "place"))
+    label = f"arrange: carrying {n} to its place, turned {deg:.0f} deg"
+    if n == "slot" and not aside and (d > tol_mm or abs(deg) > tol_deg) and not tried(label):
+        # carried and turned on the way (Kei, 2026-12-11: the slot can be carried too; slot_carry_1), by the wall whose
+        # tips can go down now and, the slot held, be let down and opened at the aim `carry_to` takes (as `place` checks)
+        for k in (P.SLOT_WALL_MM, -P.SLOT_WALL_MM):
+            c, th, g = p._grasp_spots(n, s, lift=True, along_mm=k)[0]
+            if not p._lower(c, th, g).allowed:
+                continue
+            tips, rot = p._carry_aim(n, s, c, cf.rot_for(th), goal, deg)
+            a = float(cf.turned(rot)) - float(cf.turned(cf.rot_for(th)))
+            S2 = _shifted(S, {n: lambda fp, c=c, a=a, tips=tips: (fp - c) @ P._rot2(a).T + tips})
+            fp = _fp(S2[n])
+            if any(P._gap_mm(fp, _fp(o)) < PLACE_GAP_MM for m, o in S2.items() if m != n and _on(S2, m) is not None):
+                continue
+            S0, H0, p.env.states, p.env.held = p.env.states, p.env.held, S2, [n]
+            try:
+                fits = p._lets_down(tips, rot)
+            finally:
+                p.env.states, p.env.held = S0, H0
+            if fits:
+                out.append(Move(label, lambda k=k: p.carry_to(n, goal, deg, along_mm=k), S2, n, "place"))
+                break
     if not aside and n in ("slot", "pan") and abs(deg) > tol_deg:  # wherever it is: by its place the room may
         # be gone (layout C: the slot along the rope, both clamp spots on the rope); no clamp spot: the grasp makes room
         # first (`_unblock`: the rope dragged away, put back by the touch-ups)
