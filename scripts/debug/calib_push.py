@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudgripper_wm import collision_filter as cf
-from cloudgripper_wm.primitives import _outline_pts
+from cloudgripper_wm.primitives import _outline_pts, _rect_angle
 sys.path.insert(0, str(Path(__file__).parent))
 from calib_rope import chamfer, icp  # noqa: E402
 
@@ -80,7 +80,9 @@ def main():
                              side=float(d[0] * moved[1] - d[1] * moved[0]) / cf.MM,
                              turn=np.degrees(np.arctan2(R[1, 0], R[0, 0])),
                              offset=float(d[0] * (c[1] - t0[1]) - d[1] * (c[0] - t0[0])) / cf.MM,  # centre left of the push line
-                             fit_mm=chamfer(A @ R.T + t, B), others_max=max(others, default=0.0)))
+                             fit_mm=chamfer(A @ R.T + t, B), others_max=max(others, default=0.0),
+                             dir=float(np.degrees(np.arctan2(d[1], d[0]))),  # the push's direction and the object's long axis
+                             axis=float(np.degrees(_rect_angle(a)[0])) if n == "slot" else np.nan))  # (deg), for the slot's turn
     out = {key: np.array([r[key] for r in rows]) for key in rows[0]}
     if len(sys.argv) > 2:
         np.savez(sys.argv[2], **out)

@@ -197,6 +197,8 @@ PUSH_SHARE = 0.9  # a pushed object moves this share of the distance the push as
 # over 580 recorded pushes: 0.89 (slot) to 0.94 (white cube), median; clamped pan slides 0.98, taken as all of it)
 SLOT_TURN = 0.73  # a pushed slot turns toward lying along the push: SLOT_TURN * sin(2 phi) deg per mm moved, phi the push's
 # direction from its long axis (2026-12-10, 248 recorded pushes: |turn| median 12 deg, 9 left; at 45-60 deg ~25 deg a push)
+ROPE_CARRY_TURN = 0.5  # a carried rope turns this share of the gripper's turn (2026-12-11, 55 demos_1 arrange carries: median
+# rope error 15.4 mm at 1, 14.3 at 0.5, 17.3 at 0; turned over 10 deg: 17.4 / 15.8 / 24.0; it often slips in the grasp)
 PAN_TURN = (-0.19, -1.33, -1.72, -0.64, 0.59, 0.6, -0.39, -0.2, 0.97, 1.6, 1.05, 0.65)  # a pushed pan's turn, deg per mm
 # moved, by the push's direction from its handle in 30 deg bins from 0 (counter-clockwise +; 2026-12-10, 202 recorded
 # pushes: |turn| median 17 deg, 11 left on held-out ones; cubes turn 1-2 deg: none)
@@ -413,7 +415,7 @@ def follow(p: Primitives, scene: dict, push_off: bool = True) -> None:
             if chain is not None:
                 line, tips = chain[0], clamp.pop("tips")
                 g = int(np.argmin(np.linalg.norm(line - tips, axis=1)))
-                t = float(cf.turned(p.u._target_pos[3])) - float(cf.turned(clamp.pop("rot")))
+                t = ROPE_CARRY_TURN * (float(cf.turned(p.u._target_pos[3])) - float(cf.turned(clamp.pop("rot"))))
                 line = (line - line[g]) @ np.array([[np.cos(t), np.sin(t)], [-np.sin(t), np.cos(t)]]) + line[g]
                 _set_rope(r, walled(line + ROPE_CARRY_SHARE * v, g, ROPE_ON_FRAME_MM), chain[1])  # put down, it may lie on the
                 # frame as far as rope_carry allows (2026-12-10: walled at the glass's edge, a carried rope was folded into a U)
@@ -447,6 +449,7 @@ def sim(scene: dict, push_off: bool = True, on_step=None):
     keep = {k: getattr(cf, k) for k in list(cf.CELL20) + ["_FRAME"]}
     RobotPool.configure(["robot20"])
     env = FilteredCloudGripperWrapper(CloudGripperEnv(use_mock=True, dwell_time=0, reset_dwell_time=0, max_delta=PLAY_MAX_DELTA), tracker=tracker)
+    env._proc = copy.copy(env._proc)  # its own: the processor is shared per cell (filtered_wrapper._processor), the robot's too
     env._proc.undistort_fish_eye = lambda img: img  # the scene's tracker ignores the pictures
     try:
         env.unwrapped.command_gap = 0.0  # no waiting between commands to the mock (42% of the search's time, 2026-12-10)
