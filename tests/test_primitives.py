@@ -1019,3 +1019,22 @@ def test_arrange_carries_the_slot():
     s.footprint_xy, s.xy = (np.asarray(s.footprint_xy) - c) @ R.T + c + v, (np.asarray(s.xy) - c) @ R.T + c + v
     _, after, moves = rr.replay(start, say=False, target=goal)
     assert moves == ["grasp slot", "place"] and not after, (moves, after)
+
+
+def test_arrange_grasps_the_slot_by_its_end():
+    """arrange_robot_9 (2026-12-11), the last scene: the slot between the pan and the rope, both grasps across its width
+    blocked, so the trial ended with it 49 mm off. Grasped by an end wall (one tip in the notch) it is carried to its
+    place, turned on the way."""
+    import importlib.util
+    from pathlib import Path
+    from cloudgripper_wm.perception.scene_tracker import load_states
+    here = Path(__file__).parent / "data/arrange"
+    spec = importlib.util.spec_from_file_location("reset_replay", here.parents[1].parent / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    start = rr.load_scene(here / "slot_by_pan.npz")
+    for o in start.values():
+        o.mask_top = o.top_ref_mask = None  # as arrange_video: the mock does not move masks (the lift check)
+    goal = load_states(here.parents[2] / "cloudgripper_wm/task_layouts/robot20_bank_a/start_layout.npz")
+    _, after, moves = rr.replay(start, say=False, target=goal)
+    assert moves[:2] == ["grasp slot", "place"] and not any(a.startswith("slot") for a in after), (moves, after)

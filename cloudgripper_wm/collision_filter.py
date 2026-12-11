@@ -75,6 +75,9 @@ LOST_TOP_MM = 19.0  # ... and this tall: under the tips at the top height (22 mm
 # it, above a cube on the glass, on the pan or in the notch. ponytail: a cube lost while on a cube or on the slot outside
 # the notch stood taller (20, 26 mm); one carried off unnoticed in the tips is not where it was last known
 STACK_GROW_MM = 10.0  # an object with a cube stacked on it grows by this much all round (one cube: see _obstacles)
+SLOT_NOTCH_MM, SLOT_FLOOR_MM = 13.5, 5.0  # the slot's notch (Slot.stl, stored upside down): 13.5 mm along its length between
+# the two 6 mm end walls, open across its 15 mm width, floor 5 mm up. An empty notch: a tip in it only has to clear the
+# floor (Kei, 2026-12-11: one tip in the notch, the slot grasped by an end wall)
 NOTCH_STACK_TOP_MM = 18.5  # a cube in the slot's notch: on its 5 mm floor, tilted at most until it wedges between
                            # the 13.5 mm walls (10 (cos t + sin t) <= 13.5), so its top is at most 5 + 13.5 mm
 CHANNEL_SHARE = 0.5  # a cube on the slot not in the notch, with this share of its top view inside the slot's outline:
@@ -292,6 +295,27 @@ def _hull(a, b) -> np.ndarray:
     return cv2.convexHull(np.float32(np.vstack([a, b]))).reshape(-1, 2)
 
 
+def notch_frame(states):
+    """(centre, along its length, across) of the slot's empty notch on the glass, in robot x, y; None otherwise."""
+    s = states.get("slot")
+    if s is None or s.status != "on_glass" or s.footprint_xy is None \
+            or any(getattr(o, "on", None) == "slot" and o.status == "stacked" for o in states.values()):
+        return None
+    (_, _), (w, h), a = cv2.minAreaRect(np.float32(s.footprint_xy) * 1000)
+    a = np.deg2rad(a if w >= h else a + 90)
+    return np.asarray(s.xy, float), np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+
+
+def _notch_cavity(states, masks):
+    """Raster of the slot's empty notch (within its outline), or None."""
+    f = notch_frame(states)
+    if f is None or "slot" not in masks:
+        return None
+    c, u, w = f
+    poly = np.array([c + su * u * SLOT_NOTCH_MM / 2 * MM + sw * w * 20 * MM for su, sw in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+    return _raster([poly]) & masks["slot"]
+
+
 def check(pose0, pose1, states, held=(), soft=(), ignore=()) -> Verdict:
     """May the arm go from pose0 to pose1? `states` is SceneTracker's {name: ObjectState}.
 
@@ -330,7 +354,11 @@ def check(pose0, pose1, states, held=(), soft=(), ignore=()) -> Verdict:
     tip0, tip1 = tip_mm(pose0[2]), tip_mm(pose1[2])
     under = _grow(_raster(finger_polys(end)), LOWER_MM)
     if tip1 < tip0:
-        hit = [n for n, m in masks.items() if n not in held and n not in soft and tops[n] > tip1 - CLEAR_MM and (m & under).any()]
+        cav = _notch_cavity(states, masks) if "slot" in masks and "slot" not in held else None
+        solid = lambda n, m: m & ~cav if n == "slot" and cav is not None else m  # the notch is open down to its floor
+        hit = [n for n, m in masks.items() if n not in held and n not in soft and tops[n] > tip1 - CLEAR_MM and (solid(n, m) & under).any()]
+        if cav is not None and "slot" not in hit and SLOT_FLOOR_MM > tip1 - CLEAR_MM and (cav & under).any():
+            hit.append("slot")  # down onto the notch's floor
         if FRAME_MM > tip1 - CLEAR_MM and (_FRAME & under).any():
             hit.append("the frame")
         if held:  # what is held fills the space between the tips, its bottom HELD_BELOW_MM below theirs

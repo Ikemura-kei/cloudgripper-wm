@@ -206,3 +206,21 @@ def test_ignored_object_is_not_held_between_the_tips():
     assert "lowering cube_white onto pan" in cf.check(over, down, states, held=["cube_white"]).reason
     v = cf.check(over, down, states, ignore=("cube_white",))
     assert v.allowed and v.held == []
+
+
+def test_tip_into_the_slots_notch():
+    """An empty notch (Slot.stl: 13.5 mm between the end walls, floor 5 mm up) takes a tip down to just above its
+    floor (Kei, 2026-12-11: the slot grasped by an end wall, one tip in the notch); not onto the floor, not onto a
+    wall, and not with a cube in the notch."""
+    a, b = 25.5 / 2 * MM, 15 / 2 * MM
+    slot = SimpleNamespace(status="on_glass", on=None, height_mm=16.0, xy=np.array([0.5, 0.5]),
+                           footprint_xy=np.array([[0.5 - a, 0.5 - b], [0.5 + a, 0.5 - b], [0.5 + a, 0.5 + b], [0.5 - a, 0.5 + b]]))
+    zs = np.linspace(0, 1, 1001)
+    z = next(float(q) for q in zs if cf.tip_mm(q) >= 7.5)  # tips 7.5 mm up
+    fx = 0.5 + cf.FINGER_SEP_MM / 2 * MM  # one finger on the notch's centre, the other past the slot's end
+    assert cf.check(_pose(fx, 0.5, z=1.0), _pose(fx, 0.5, z=z), dict(slot=slot)).allowed
+    assert "slot" in cf.check(_pose(fx, 0.5, z=z), _pose(fx, 0.5, z=0.0), dict(slot=slot)).reason  # the floor
+    wall = 0.5 + 9.75 * MM + cf.FINGER_SEP_MM / 2 * MM  # the finger on the far wall
+    assert not cf.check(_pose(wall, 0.5, z=1.0), _pose(wall, 0.5, z=z), dict(slot=slot)).allowed
+    cube = SimpleNamespace(status="stacked", on="slot", in_notch=True, height_mm=10.0, footprint_xy=None)
+    assert not cf.check(_pose(fx, 0.5, z=1.0), _pose(fx, 0.5, z=z), dict(slot=slot, cube_white=cube)).allowed
