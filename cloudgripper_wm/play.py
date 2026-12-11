@@ -247,8 +247,11 @@ def _collect_task(prim, rec, task, demos: int, ep: int, check_every: int, log, s
         log("episode", episode=ep, kind="task", task=task["name"])
         prim.surprise = None
         ok = task["run"](prim, start)
+        if task["name"] != "reach":  # the park recorded: every demo ends parked, the goal frame unhidden (Kei, 2026-12-11)
+            prim.scene_check()
         steps = rec.end()
-        prim.scene_check()  # parked, looked at again: not recorded
+        if task["name"] == "reach":  # reach's goal frame is the gripper at the target: the park after is not recorded
+            prim.scene_check()
         reached = bool(task["reached"](start, prim.env.states))
         log("episode_end", episode=ep, steps=steps, kind="task", task=task["name"], ok=ok, reached=reached, surprise=prim.surprise)
         ep += 1

@@ -182,8 +182,9 @@ def test_diag_episodes(setup):
         assert np.abs(path[-1, :2] - path[0, :2]).min() >= (hi[1] - hi[0]) - 2 * cv.DIAG_INSET - 1e-9  # opposite corners
 
 
-@pytest.mark.parametrize("name", ["blue_next_to_rope", "push_slot"])
-def test_task_demos(tmp_path, name):
+@pytest.mark.parametrize("layout,name", [("robot20", "blue_next_to_rope"), ("robot20", "push_slot"),
+                                         ("robot20_roomy", "reach"), ("robot20_roomy", "rearrange")])
+def test_task_demos(tmp_path, layout, name):
     """Kei, 2026-12-08: seen-task demos from the shared start layout (cloudgripper_wm/task_layouts/robot20): each demo
     an arrange episode and then the task episode, both recorded; the goal checked afterwards (the mock scene follows
     the carry and the push as reset_replay predicts them)."""
@@ -193,8 +194,8 @@ def test_task_demos(tmp_path, name):
     rr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rr)
     keep = {k: getattr(cf, k) for k in list(cf.CELL20) + ["_FRAME"]}
-    task = seen_tasks.load(here / "cloudgripper_wm/task_layouts/robot20/tasks.json", name)
-    scene = rr.load_scene(here / "cloudgripper_wm/task_layouts/robot20/start_layout.npz")  # already in place
+    task = seen_tasks.load(here / f"cloudgripper_wm/task_layouts/{layout}/tasks.json", name)
+    scene = rr.load_scene(here / f"cloudgripper_wm/task_layouts/{layout}/start_layout.npz")  # already in place
     for o in scene.values():  # no top-view masks: the mock's pictures never change, the lift check would fail
         o.mask_top = o.top_ref_mask = None
     tracker = SimpleNamespace(start=lambda b, t: scene, step=lambda b, t: scene, refresh=lambda b, t: scene)
@@ -212,6 +213,8 @@ def test_task_demos(tmp_path, name):
         assert [e["kind"] for e in ends] == ["arrange", "task"] and ends[0]["left"] == []
         assert ends[1]["reached"] and ends[1]["steps"] > 0
         assert sorted(p.name for p in (tmp_path / "episodes").glob("ep_*")) == ["ep_00000", "ep_00001"]
+        last = json.loads((tmp_path / "episodes/ep_00001/diag.jsonl").read_text().splitlines()[-1])["label"]
+        assert last == "reach" if name == "reach" else last.startswith("scene check")  # demos end parked, reach at its goal
     finally:
         env.close()
         for k, val in keep.items():

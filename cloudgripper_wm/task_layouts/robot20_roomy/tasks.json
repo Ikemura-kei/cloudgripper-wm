@@ -1,5 +1,5 @@
 {
- "source": "Kei, 2026-12-08: roomy layout (replaces layout C if it tests well): the rope as at the end of play_4 episode 177 (frame 0038, rope_source_top.jpg), the pan, slot and cubes (layout C's outlines) placed by search for the largest smallest gap (15.7 mm, rope included), 15 mm from the frame; task numbers by scripts/debug/task_margin.py (50 perturbed starts): push_slot 100%, rope_end_to_spot 98%; blue_to_spot replaced by blue_next_to_rope (Kei, 2026-12-09: spot chosen at the start, see seen_tasks.py)",
+ "source": "Kei, 2026-12-08: roomy layout (replaces layout C if it tests well): the rope as at the end of play_4 episode 177 (frame 0038, rope_source_top.jpg), the pan, slot and cubes (layout C's outlines) placed by search for the largest smallest gap (15.7 mm, rope included), 15 mm from the frame; task numbers by scripts/debug/task_margin.py (50 perturbed starts): push_slot 100%, rope_end_to_spot 98%; blue_to_spot replaced by blue_next_to_rope (Kei, 2026-12-09: spot chosen at the start, see seen_tasks.py); reach and rearrange (Kei, 2026-12-11 evening): reach poses front centre and the far corners, 15 mm inside the glass; rearrange's blue spot and slot push (along its length, 15 mm) chosen on the mock: the goal reached in all 6 orders (scratchpad rearr/try.py)",
  "layout": "start_layout.npz",
  "push_slot": {
   "direction": [
@@ -13,5 +13,34 @@
    0.2205,
    0.2933
   ]
+ },
+ "reach": {
+  "poses": [
+   [
+    0.443,
+    0.159
+   ],
+   [
+    0.15,
+    0.738
+   ],
+   [
+    0.735,
+    0.738
+   ]
+  ]
+ },
+ "rearrange": {
+  "blue_spot": [
+   0.7,
+   0.33
+  ],
+  "slot_push": {
+   "direction": [
+    0.9563,
+    0.2924
+   ],
+   "mm": 15
+  }
  }
 }

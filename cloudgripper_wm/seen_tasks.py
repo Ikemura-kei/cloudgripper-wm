@@ -7,7 +7,13 @@ A task file (JSON) holds the start layout and the tasks' fixed numbers:
   {"layout": "start_layout.npz",                       # tracker states (scene_tracker.save_states), beside the file
    "push_slot": {"direction": [dx, dy], "mm": 30},     # the slot pushed that far
    "rope_end_to_spot": {"spot": [x, y]}}               # the rope's end nearer the spot dragged onto it
-blue_next_to_rope, white_into_slot and blue_onto_pan take no numbers. blue_next_to_rope (Kei, 2026-12-09; replaces
+   "reach": {"poses": [[x, y], ...]},                  # gripper goal xy, cycled per demo (top height, turn 0, closed)
+   "rearrange": {"blue_spot": [x, y], "slot_push": {"direction": [dx, dy], "mm": 20}}
+blue_next_to_rope, white_into_slot and blue_onto_pan take no numbers. reach and rearrange (Kei, 2026-12-11 evening:
+the seen-task set is reach, white_into_slot, blue_onto_pan, rearrange; 10 demos per task per seen layout): reach moves
+only the gripper, from the park to the next of its goal poses (the pose cycles on each reached demo); rearrange from the
+layout does three primitives in a random order (prim.rng): the white cube onto the pan, the blue cube carried to a fixed
+spot, the slot pushed a fixed distance; each object within GOAL_MM / GOAL_DEG of its goal. blue_next_to_rope (Kei, 2026-12-09; replaces
 blue_to_spot: on the 112 mm glass no fixed spot 40 mm or more from the cube kept room once arrange's tolerance shifted
 its neighbours, best 44%) picks its spot from the scene at the start: of the places where the cube's outline would be
 NEXT_MIN_MM to NEXT_MAX_MM from the rope and the filter lets it down, the one farthest from the cube (roomy layout, 50
@@ -24,6 +30,7 @@ from cloudgripper_wm import collision_filter as cf
 ROPE_GOAL_MM = 20.0  # the rope's end, measured ROPE_END_MM in from its tip (`_rope_path`'s first point)
 NEXT_MIN_MM, NEXT_MAX_MM = 3.0, 8.0  # blue_next_to_rope: the cube's outline this far from the rope's (the spot chosen)
 NEXT_GOAL_MM = 10.0  # ... and reached within this
+GOAL_MM, GOAL_DEG = 10.0, 15.0  # reach and rearrange: within this of the goal (Kei, 2026-12-11)
 PUSH_SHARE = 0.6     # a push counts when the slot moved at least this share of it along its direction
 
 
@@ -92,7 +99,23 @@ def _takes_back(prim, S2):
         prim.env.states = S0
 
 
-def _run(prim, name: str, a: dict, start: dict) -> bool:
+def _slot_goal(a: dict, start: dict) -> np.ndarray:
+    d = np.asarray(a["slot_push"]["direction"], float)
+    return np.asarray(start["slot"].xy, float) + d / np.linalg.norm(d) * float(a["slot_push"]["mm"]) * cf.MM
+
+
+def _run(prim, name: str, a: dict, start: dict, last: dict) -> bool:
+    if name == "reach":
+        x, y = a["poses"][last.get("k", 0) % len(a["poses"])]
+        ok = prim.goto("reach", x=x, y=y, z=1.0, rot=0.0, grip=prim.closed)
+        last["xy"], last["target"] = np.asarray(prim.u._target_pos[:2], float), np.array([x, y])
+        return ok
+    if name == "rearrange":
+        d = a["slot_push"]["direction"]
+        steps = [lambda: prim.cube_onto_pan("cube_white"), lambda: prim.pick_place("cube_blue", np.asarray(a["blue_spot"], float)),
+                 lambda: prim.push("slot", np.asarray(d, float), float(a["slot_push"]["mm"]))]
+        order = prim.rng.permutation(3) if prim.rng is not None else range(3)
+        return all(steps[i]() for i in order)
     if name == "blue_next_to_rope":
         spot = rope_side_spot(prim)
         if spot is None or not prim.grasp("cube_blue"):
@@ -119,8 +142,21 @@ def _run(prim, name: str, a: dict, start: dict) -> bool:
     raise KeyError(name)
 
 
-def _reached(name: str, a: dict, start: dict, now: dict) -> bool:
+def _reached(name: str, a: dict, start: dict, now: dict, last: dict) -> bool:
     s = now
+    if name == "reach":  # the commanded xy of the run just done (popped: the check before the next run finds none)
+        xy = last.pop("xy", None)
+        ok = xy is not None and np.linalg.norm(xy - last["target"]) / cf.MM <= GOAL_MM
+        last["k"] = last.get("k", 0) + ok
+        return ok
+    if name == "rearrange":
+        from cloudgripper_wm.primitives import _rect_angle
+        w, b, sl = s["cube_white"], s["cube_blue"], s["slot"]
+        turn = np.degrees((_rect_angle(sl.footprint_xy)[0] - _rect_angle(start["slot"].footprint_xy)[0] + np.pi / 2) % np.pi - np.pi / 2)
+        return w.status == "stacked" and w.on == "pan" \
+            and b.status == "on_glass" and np.linalg.norm(np.subtract(b.xy, a["blue_spot"])) / cf.MM <= GOAL_MM \
+            and sl.status == "on_glass" and np.linalg.norm(np.subtract(sl.xy, _slot_goal(a, start))) / cf.MM <= GOAL_MM \
+            and abs(turn) <= GOAL_DEG
     if name == "blue_next_to_rope":
         from cloudgripper_wm.primitives import _gap_mm
         b = s["cube_blue"]
@@ -142,7 +178,7 @@ def _reached(name: str, a: dict, start: dict, now: dict) -> bool:
     raise KeyError(name)
 
 
-TASKS = ("blue_next_to_rope", "white_into_slot", "blue_onto_pan", "push_slot", "rope_end_to_spot")
+TASKS = ("blue_next_to_rope", "white_into_slot", "blue_onto_pan", "push_slot", "rope_end_to_spot", "reach", "rearrange")
 
 
 def load(path, name: str) -> dict:
@@ -153,7 +189,7 @@ def load(path, name: str) -> dict:
         raise KeyError(f"{name}: not one of {TASKS}")
     path = Path(path)
     spec = json.loads(path.read_text())
-    a = spec.get(name, {})
+    a, last = spec.get(name, {}), {}  # last: reach's run -> reached (the commanded xy) and its pose counter
     return dict(name=name, layout=load_states(path.parent / spec["layout"]),
-                run=lambda prim, start: _run(prim, name, a, start),
-                reached=lambda start, now: _reached(name, a, start, now))
+                run=lambda prim, start: _run(prim, name, a, start, last),
+                reached=lambda start, now: _reached(name, a, start, now, last))

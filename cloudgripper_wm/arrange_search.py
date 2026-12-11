@@ -85,7 +85,7 @@ STALL_MOVES = 12    # ... this many times in a row; then the arrange stops (6 le
 CLEAR_GRID_MM = 10.0  # rope carried to a clear spot (`_clear_carries`): its centre on this grid ...
 CLEAR_TURNS = (0, 30, -30, 60, -60, 90)  # ... turned by these (deg) ...
 CLEAR_KEEP = 3        # ... the best this many by the score
-NO_GAIN_MOVES = 8     # the arrange stops after this many moves without a new best score (2026-12-10, arrange_robot_1 on
+NO_GAIN_MOVES = 12    # the arrange stops after this many moves without a new best score (2026-12-10, arrange_robot_1 on
 # the robot: 27 moves, the score went up and down between 10.5 and 15.4 and ended no nearer; the stall count above
 # restarted with every move that got nearer than the scene before, not than the best met; on the mock, all67: 62
 # of 67 arranged against 65 before; the 3 lost and diag_1 episode 90 stayed unarranged at 12 too, after 17 to 30 moves)
