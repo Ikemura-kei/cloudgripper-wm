@@ -15,6 +15,8 @@ home, open, then the park):
   reset                          bring objects that are far from the glass centre back towards it
   push:pan:1,0:30                push the pan 30 mm along robot (x, y) = (1, 0)
   pick_place:cube_white:0.4,0.5  grasp the white cube and put it down at x 0.4, y 0.5
+  slot_end:0.4,0.5[:30]          the slot by its end grasp only (one tip in the notch), its centre put at x 0.4, y 0.5,
+                                 turned 30 deg (counter-clockwise) on the way (Primitives.carry_to)
   cube_into_slot:cube_blue       grasp the blue cube and drop it into the slot's notch
   cube_out_of_slot:cube_blue:push   get it out again: push (tips above the prongs), drop, swing or grasp
   rope_drag:0:0.1,0              grasp the rope near end 0 (or 1) and drag it by (0.1, 0)
@@ -67,6 +69,16 @@ def parse(spec):
 
 assert parse("push:pan:1,0:30") == ("push", ["pan", (1.0, 0.0), 30.0], {}) and parse("rope_drag:0:0.1,0") == ("rope_drag", [0, (0.1, 0.0)], {})
 assert parse("goto:a:x=0.3:z=1") == ("goto", ["a"], {"x": 0.3, "z": 1.0})
+def slot_end(prim, xy, deg=0.0) -> bool:
+    """carry_to by the first end-grasp spot the filter lets down; False if none."""
+    from cloudgripper_wm.primitives import SLOT_END_OPEN
+    s = prim._on_glass("slot")
+    spots = [] if s is None else [sp for sp in prim._grasp_spots("slot", s, lift=True) if sp[2] == SLOT_END_OPEN]
+    sp = next((sp for sp in spots if prim._lower(*sp).allowed), None)
+    print(f"slot_end: {len(spots)} end spots, {'none' if sp is None else 'one'} the filter lets down", flush=True)
+    return sp is not None and prim.carry_to("slot", np.asarray(xy, float), float(deg), spot=sp)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("primitives", nargs="+")
@@ -79,7 +91,7 @@ def main():
     a = p.parse_args()
     todo = [parse(s) for s in a.primitives]
     unknown = [n for n, _, _ in todo if n not in ("goto", "scene_check", "reset_objects", "slide", "push", "pick_place", "cube_into_slot", "cube_out_of_slot", "rope_drag",
-                                             "cube_onto_pan", "cube_off_pan", "rope_onto_slot", "rope_off_slot", "rope_press_drag", "arrange")]
+                                             "cube_onto_pan", "cube_off_pan", "rope_onto_slot", "rope_off_slot", "rope_press_drag", "arrange", "slot_end")]
     if unknown:
         sys.exit(f"unknown primitive(s): {unknown}")
 
@@ -127,6 +139,8 @@ def main():
                 live = Live(prim, T, out / "arrange_live.png", window=not a.mock)
                 result = prim.arrange(T)
                 result = "arranged" if not result else "LEFT: " + "; ".join(result)
+            elif name == "slot_end":  # Kei, 2026-12-11: does the slot lift by one end wall?
+                result = slot_end(prim, *args)
             else:
                 result = getattr(prim, name)(*args, **kw)
             if isinstance(result, list):  # scene_check: the problems

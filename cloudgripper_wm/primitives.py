@@ -1316,8 +1316,16 @@ class Primitives:
         self.u._gripper_range = (rng0[0], max(rng0[1], grip))  # the round-part grasp only: the env clips to the range
         c0 = self._top_c(name) if lift else None
         try:
-            ok = self._run(f"grasp {name}", [("up", dict(z=1.0)), ("open", dict(grip=grip)), ("turn", dict(rot=rot)),
-                                              ("over it", self._cmd(c, rot)), ("down", dict(z=self._grasp_z)), ("close", dict(grip=self.closed))]) and self._reclose(f"grasp {name}")
+            end = name == "slot" and self._grasp_z > 0  # the end grasp: checked above, on the outline seen before the
+            # gripper is over it; under the gripper that outline swells (slot_end_1, 2026-12-11: 27 -> 34.6 mm long, the
+            # centre 4 mm off, and the descent was refused with the outer tip 5.4 mm past the real end): soft for the descent
+            ok = self._run(f"grasp {name}", [("up", dict(z=1.0)), ("open", dict(grip=grip)), ("turn", dict(rot=rot)), ("over it", self._cmd(c, rot))])
+            self.env.soft = ("slot",) if end else self.env.soft
+            try:
+                ok = ok and self._run(f"grasp {name}", [("down", dict(z=self._grasp_z))])
+            finally:
+                self.env.soft = () if end else self.env.soft
+            ok = ok and self._run(f"grasp {name}", [("close", dict(grip=self.closed))]) and self._reclose(f"grasp {name}")
         finally:
             self.u._gripper_range = rng0
         if ok and name not in self.env.held:  # closed on nothing
@@ -1346,7 +1354,8 @@ class Primitives:
             self.surprise = f"grasp {name}: did not come up"
             self.goto(f"grasp {name}: not lifted, opening", grip=self.open)  # opening also clears "holding"
             return False
-        self._lifted = (after, np.array(self.u._target_pos[:2], float)) if ok else None
+        # (top-view centre, commanded x, y, rotation, the object's centre on the glass) when lifted, for `_still_held`
+        self._lifted = (after, np.array(self.u._target_pos[:2], float), float(self.u._target_pos[3]), np.asarray(s.xy, float)) if ok else None
         return ok
 
     def slide(self, name: str, direction, dist_mm: float) -> bool:
@@ -1419,11 +1428,19 @@ class Primitives:
         tr, held = self.env._tracker, list(self.env.held)
         if not held or getattr(self, "_lifted", None) is None or not hasattr(tr, "top_px"):
             return True
-        c0, xy0 = self._lifted
+        c0, xy0, *turn = self._lifted
         c1 = self._top_c(held[0])
         if c0 is None or c1 is None:
             return True
-        expect = c0 + tr.top_px(self.u._target_pos[:2]) - tr.top_px(xy0)
+        if turn:  # it turns with the tips about where they hold it (slot_end_2, 2026-12-11: the slot held by its end, turned
+            # 60 deg on the carry, was 131 px from a guess that only shifted it, and taken for dropped while it hung right)
+            (rot0, obj0), pose = turn, np.asarray(self.u._target_pos, float)
+            th0, th1 = float(cf.turned(rot0)), float(cf.turned(pose[3]))
+            tips = lambda xy, th: np.asarray(xy, float) + np.asarray(cf.TOOL_OFFSET) + _rot2(th) @ np.asarray(cf.TOOL_OFFSET_TURNING)
+            t0, t1 = tips(xy0, th0), tips(pose[:2], th1)
+            expect = c0 + tr.top_px(t1 + _rot2(th1 - th0) @ (obj0 - t0)) - tr.top_px(obj0)
+        else:
+            expect = c0 + tr.top_px(self.u._target_pos[:2]) - tr.top_px(xy0)
         print(f"{label}: {held[0]} is {np.round(c1 - expect)} px from where the carry should have put it (allowed {DROP_PX})", flush=True)
         if abs(c1[1] - expect[1]) <= DROP_PX and abs(c1[0] - expect[0]) <= DROP_X_PX:
             return True
