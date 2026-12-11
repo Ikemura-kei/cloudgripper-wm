@@ -7,6 +7,12 @@ through the workspace:
   cover   to the least-visited cells of an x-y-z grid (`Occupancy`, counted over earlier sessions and this one), one
           random point of such a cell after another, with a random turn and gripper level now and then
   shape   along a circle, a spiral (radius and height changing) or a box's edges (3D), random size, place and height
+  diag    (Kei, 2026-12-07, the final addition: 101 episodes) corner to opposite corner, passes chained: each pass picks
+          a diagonal, its two ends DIAG_INSET or less in from their corners of the arm's range, a height (the top half
+          the time, else 0.35 to 1), straight or bent sideways (a quadratic curve, bulge up to DIAG_BULGE) with
+          DIAG_JITTER noise; the arm first goes to the start, then along the path. Each step is one action whose
+          largest axis (relative to the env's limit) is uniform in DIAG_STEP: actions span the full allowed range, not
+          play's smaller steps. Before it, 1 or 2 play primitives every third episode only (DIAG_PERTURB_EVERY).
 Every move goes through the collision filter like play's (`Primitives.goto`: play's varied step sizes); a blocked one
 raises the arm to the top height and the segment goes on from there. The gripper changes only with the arm at
 GRIP_Z or higher before and after the move (nothing between the tips to close on). Recorded like play: the same
@@ -24,6 +30,10 @@ SHAPES = ("circle", "spiral", "box")
 SHAPE_SPACING = 0.06      # between a shape's points (a step is at most 0.1 in x and y)
 GRIP_Z = 0.75
 TURN_P, GRIP_P = 0.3, 0.3  # a waypoint's chance of a new rotation / gripper level
+DIAG_INSET, DIAG_BULGE, DIAG_JITTER = 0.15, 0.2, 0.02
+DIAG_TOP_P, DIAG_Z = 0.5, (0.35, 1.0)
+DIAG_STEP = (0.02, 1.0)   # a step's largest axis, as a share of the env's per-axis limit: uniform
+DIAG_PERTURB_EVERY, DIAG_PRIMITIVES = 3, (1, 2)
 STUCK = 30                # targets in a row without a recorded step end the segment (everything blocked)
 
 
@@ -131,3 +141,61 @@ def shape(prim, rec, rng, steps: int = SEGMENT_STEPS) -> list:
                 break  # blocked: the next shape starts from the top height
         idle = idle + 1 if rec.n == n0 else 0
     return kinds
+
+
+def diag_path(rng, x_range, y_range) -> np.ndarray:
+    """(n, 3) dense points of one pass: a random diagonal's ends near their corners, straight or bent, with jitter."""
+    lo, hi = np.array([x_range[0], y_range[0]]), np.array([x_range[1], y_range[1]])
+    a = np.array([rng.integers(2), rng.integers(2)])  # a corner, as 0/1 per axis; the pass ends at the opposite one
+    ends = [np.where(c, hi - rng.uniform(0, DIAG_INSET, 2), lo + rng.uniform(0, DIAG_INSET, 2)) for c in (a, 1 - a)]
+    p0, p1 = ends
+    mid = (p0 + p1) / 2
+    normal = np.array([-(p1 - p0)[1], (p1 - p0)[0]]) / max(np.linalg.norm(p1 - p0), 1e-9)
+    ctrl = mid + normal * (rng.uniform(-DIAG_BULGE, DIAG_BULGE) if rng.random() < 0.5 else 0.0)  # half straight
+    t = np.linspace(0, 1, 200)[:, None]
+    xy = (1 - t) ** 2 * p0 + 2 * (1 - t) * t * ctrl + t ** 2 * p1
+    xy = np.clip(xy + rng.normal(0, DIAG_JITTER, xy.shape) * np.sin(np.pi * t), lo, hi)  # the ends stay put
+    z = 1.0 if rng.random() < DIAG_TOP_P else rng.uniform(*DIAG_Z)
+    return np.c_[xy, np.full(len(xy), z)]
+
+
+def _march(prim, rng, label, path) -> bool:
+    """Along `path` (n, 3), one action a step: the largest axis's share of the env's limit uniform in DIAG_STEP (the
+    move to the next point that far along the path, as one step); a new turn (within one step's limit) and gripper
+    level now and then. Blocked: up to the top height (recorded) and False."""
+    from cloudgripper_wm.primitives import GRIP_LEVELS
+    lim = np.asarray(prim.u.max_delta, float)[:3]
+    rng_play, prim.rng = prim.rng, None  # no play step scaling: the step is the one drawn here
+    try:
+        i = 0  # progress: the path point nearest the arm, never going back
+        for _ in range(10 * len(path)):  # bounded: every step moves at least DIAG_STEP[0] of the limit forward
+            if i >= len(path) - 1:
+                break
+            share = rng.uniform(*DIAG_STEP)
+            pos = np.asarray(prim.u._target_pos[:3], float)
+            far = (np.abs(path[i + 1:] - pos) / lim).max(1)  # each later point's largest axis share from here
+            j = i + 1 + int(np.argmax(far > share)) if (far > share).any() else len(path) - 1
+            target = pos + (path[j] - pos) * min(1.0, share / max(far[j - i - 1], 1e-9))
+            rot = float(np.clip(prim.u._target_pos[3] + rng.uniform(-1, 1) * prim.u.max_delta[3], 0, 1)) if rng.random() < TURN_P else None
+            grip = float(rng.choice(GRIP_LEVELS)) if _grip_ok(prim, target[2]) and rng.random() < GRIP_P else None
+            if not prim.goto(label, x=float(target[0]), y=float(target[1]), z=float(target[2]), rot=rot, grip=grip):
+                prim.rng = rng_play
+                prim.goto(f"{label}: blocked, up", z=1.0)
+                return False
+            i = max(i, i + int(np.argmin(np.abs(path[i:] - target).max(1))))
+        return True
+    finally:
+        prim.rng = rng_play
+
+
+def diag(prim, rec, rng, steps: int = SEGMENT_STEPS) -> int:
+    """Diagonal passes one after another until the episode has `steps` steps; returns the passes completed."""
+    done, idle = 0, 0
+    while rec.n < steps and idle < STUCK:
+        n0 = rec.n
+        path = diag_path(rng, prim.u._x_range, prim.u._y_range)
+        start = np.linspace(prim.u._target_pos[:3], path[0], 50)  # to the start, also one drawn step at a time
+        ok = _march(prim, rng, "diag: to the start", start) and _march(prim, rng, "diag: pass", path)
+        done += ok
+        idle = idle + 1 if rec.n == n0 else 0
+    return done

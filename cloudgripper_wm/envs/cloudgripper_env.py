@@ -49,6 +49,7 @@ class CloudGripperEnv(gym.Env):
         max_delta = self.max_delta = np.broadcast_to(np.asarray(max_delta, np.float32), (5,)).copy()
         self.dwell_time = dwell_time
         self.reset_dwell_time = reset_dwell_time
+        self.command_gap = 0.01  # s between one step's axis commands (0 in the offline mock, mock_scene.sim)
         self.task: Task | None = get_task(task)
 
         self._robot_name = RobotPool.acquire()
@@ -220,21 +221,21 @@ class CloudGripperEnv(gym.Env):
                 move_xy(float(x), float(y))
                 self._last_sent_pos[0] = x
                 self._last_sent_pos[1] = y
-                time.sleep(0.01)
+                time.sleep(self.command_gap)
             if d[2] >= 0.01:
                 move_z(float(z))
                 self._last_sent_pos[2] = z
-                time.sleep(0.01)
+                time.sleep(self.command_gap)
             if d[3] >= 0.01:
                 rotate(int(float(rot_norm) * 180))
                 self._last_sent_pos[3] = rot_norm
                 # print("rot_norm", rot_norm)
-                time.sleep(0.01)
+                time.sleep(self.command_gap)
             if d[4] >= 0.01:
                 move_gripper(float(grip))
                 self._last_sent_pos[4] = grip
                 # print("Grip", grip)
-                time.sleep(0.01)
+                time.sleep(self.command_gap)
         else:
             step_action = self.robot.step_action_ws if self.use_ws else self.robot.step_action
             step_action([float(x), float(y), float(z), float(rot_norm) * 180, float(grip)])

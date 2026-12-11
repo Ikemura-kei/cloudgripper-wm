@@ -1,0 +1,17 @@
+{
+ "source": "diag_1 episode 32, first frame (Kei, 2026-12-08: layout C); the white cube's place 8 mm farther in +y, off the rope (a grasp found no room for the tips; within arrange's 15 mm); push_slot turned to 247.5 deg: fits all of 50 starts within arrange's tolerance, 225 deg 86% (scripts/debug/task_margin.py, 2026-12-08)",
+ "layout": "start_layout.npz",
+ "push_slot": {
+  "direction": [
+   -0.3827,
+   -0.9239
+  ],
+  "mm": 20
+ },
+ "rope_end_to_spot": {
+  "spot": [
+   0.703,
+   0.193
+  ]
+ }
+}

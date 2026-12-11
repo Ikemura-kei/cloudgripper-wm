@@ -12,7 +12,7 @@ A key proposes a move; nothing is sent yet. The view then shows the finger tips 
 (green: touches nothing, yellow: pushes a free object, red: blocked) with the filter's verdict in the bottom line:
 
   a / d   x - / +        r / f   up / down        y   send the proposed move
-  w / s   y + / -        q / e   rotation + / -   Y   send it although the filter blocks it
+  w / s   y + / -        q / e   rotation + / -   k   send it although the filter blocks it
   p       look again for objects not on the glass (tracker.refresh; park the arm out of the way first)
   o / c   open / close the gripper (cell 20): proposed and checked like any other move
   x, Esc  quit           any other key takes the proposed move back
@@ -78,6 +78,9 @@ p.add_argument("--finger-sep-mm", type=float, default=None, help="finger tip spa
 p.add_argument("--jam-mm", type=float, default=None, help=f"how close to the frame a pushed object may end up (default {collision_filter.JAM_MM:g})")
 p.add_argument("--contact-mm", type=float, default=None, help=f"sideways: a finger this close to an object counts as touching (default {collision_filter.CONTACT_MM:g})")
 p.add_argument("--scale", type=float, default=0.75, help="window size relative to the 2240x890 view")
+p.add_argument("--lost", action="append", default=[], metavar="NAME=X,Y",
+               help="an object the tracker cannot find (unaccounted) counts as a lost object at X,Y instead of blocking "
+                    "every move (as primitives_check.py; 2026-12-05: blue cube dropped onto the frame)")
 p.add_argument("--no-window", type=int, default=0, metavar="N", help="N loops without window or moves, then exit")
 a = p.parse_args()
 token = os.environ.get("CLOUDGRIPPER_TOKEN") or sys.exit("set CLOUDGRIPPER_TOKEN")
@@ -120,7 +123,12 @@ def look(refresh=False):
         sys.exit("getAllStates failed, stopping (arm left where it is)")
     base = proc.undistort_fish_eye(base_raw)
     if not tracker.__dict__.get("states"):
-        return base, top, tracker.start(base, top)
+        states = tracker.start(base, top)
+        for spec in a.lost:  # the tracker carries lost_xy forward while the object stays unaccounted
+            name, xy = spec.split("=")
+            if states[name].status == "unaccounted":
+                states[name].lost_xy = np.array([tuple(map(float, xy.split(",")))])
+        return base, top, states
     return base, top, tracker.refresh(base, top) if refresh else tracker.step(base, top)
 
 
@@ -159,7 +167,7 @@ def view(base, top, states, pending, verdict, note):
 print("""
 keys (click the window first):
   a / d   x - / +        r / f   up / down        y   send the proposed move
-  w / s   y + / -        q / e   rotation + / -   Y   send it although the filter blocks it
+  w / s   y + / -        q / e   rotation + / -   k   send it although the filter blocks it
   p       look again for objects not on the glass
   o / c   open / close the gripper
   x, Esc  quit           any other key takes the proposed move back
@@ -199,9 +207,9 @@ with open(out / "moves.jsonl", "a") as log:
         if key in ("x", "\x1b") or cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
             break
         if pending and key:
-            go = key == "y" and verdict.allowed or key == "Y"
+            go = key == "y" and verdict.allowed or key == "k"
             row = dict(t=time.time(), pose0=pose, pose1=pending, tip_mm=collision_filter.tip_mm(pending[2]), allowed=verdict.allowed,
-                       reason=verdict.reason, pushed=verdict.pushed, decision="sent" if go else "taken back", forced=key == "Y" and not verdict.allowed,
+                       reason=verdict.reason, pushed=verdict.pushed, decision="sent" if go else "taken back", forced=key == "k" and not verdict.allowed,
                        status={k_: s.status + (f" on {s.on}" if s.on else "") for k_, s in states.items()},
                        footprints={k_: np.round(s.footprint_xy, 4).tolist() for k_, s in states.items() if s.footprint_xy is not None})
             cv2.imwrite(str(out / f"move_{int(row['t'] * 10)}.jpg"), frame)

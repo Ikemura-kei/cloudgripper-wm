@@ -42,14 +42,14 @@ def prim():
         setattr(cf, k, val)
 
 
-def _follow(prim):
+def _follow(prim, push_off: bool = True):
     """The mock scene moves with the primitives as the reset predicts (scripts/debug/reset_replay.py's `follow`)."""
     import importlib.util
     from pathlib import Path
     spec = importlib.util.spec_from_file_location("reset_replay", Path(__file__).parents[1] / "scripts/debug/reset_replay.py")
     rr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rr)
-    rr.follow(prim, prim.scene)
+    rr.follow(prim, prim.scene, push_off)
     return rr
 
 
@@ -156,14 +156,14 @@ def test_objects_against_the_frame(prim):
 def test_grasp_place_slot_reset_rope(prim):
     prim.scene.update(cube_blue=_obj(0.3, 0.3, 10, 10), slot=_obj(0.6, 0.6, 15, 16, 25.5))
     assert prim.pick_place("cube_blue", (0.5, 0.3)) and prim.env.held == []
-    # no room to open at the glass (the rope lies against the frame where a tip would open): the cube is let go
-    # from the first height at which opening is allowed
+    # no room to open at the glass this way (the rope lies against the frame where a tip would open): the cube is
+    # turned 90 deg on the carry and let go at the bottom (demos_1 episode 14, 2026-12-11)
     y0 = cf.GLASS[1]
     rope = _obj(0.3, y0 + 6 * cf.MM, 60, 8, 8)
     prim.scene.update(rope=rope)
     assert prim.grasp("cube_blue") and prim.goto("turn", rot=0.5) and prim.place((0.3, y0 + 24 * cf.MM)) and prim.env.held == []
     labels = [l for l, _ in prim.log]
-    assert ("place: let go", True) in prim.log and "place: no room to open, up a step" in labels
+    assert "place: no room to open, up a step" not in labels and abs(prim.env.unwrapped._target_pos[3] - 0.5) > 0.4
     del prim.scene["rope"]
     # something beside the cube where one tip would come down: the tips take the cube's other side direction ...
     prim.scene.update(pan=_obj(0.3 + 14 * cf.MM, 0.3, 8, 7))
@@ -369,8 +369,9 @@ def test_cube_out_of_slot(prim, way):
     prim._still_held = lambda label: (checks.append((list(prim.env.held), prim._lifted)), still(label))[1]
     prim._lifted = ("from an earlier grasp", None)
     assert not prim.cube_out_of_slot("cube_blue", way) and prim.log[-1][0] == "cube_blue out of slot: to the park to look"
-    assert len(plans) == (NOTCH_PUSH_TRIES if way == "push" else 0)
-    assert any("(grasp)" in l for l, _ in prim.log) == (way in ("push", "grasp"))  # still in after the pushes: lifted out
+    # still in after the pushes: lifted out; still in after a lift-out: pushed (demos_1 episodes 21-23, 2026-12-11)
+    assert len(plans) == (NOTCH_PUSH_TRIES if way in ("push", "grasp") else 0)
+    assert any("(grasp)" in l for l, _ in prim.log) == (way in ("push", "grasp"))
     if way in ("push", "grasp"):
         assert checks and checks[0][0] == ["cube_blue"] and checks[0][1][0] != "from an earlier grasp"
     prim._notch_push = plan
@@ -383,6 +384,18 @@ def test_cube_out_of_slot(prim, way):
     # beside the slot rather than in its notch: the slot grows by a cube, nothing is tried
     cube.in_notch = False; n = len(prim.log)
     assert not prim.cube_out_of_slot("cube_blue", way) and len(prim.log) == n
+
+
+def test_failed_lift_out_pushes(prim):
+    """demos_1 episodes 21-23 (robot, 2026-12-11): the lift-out came up without the cube, place found it 200 px off
+    (dropped) and gave up; the arrange then had no move for a cube in the notch. A failed lift-out is looked at, and a
+    cube still in the notch is pushed."""
+    prim.scene.update(slot=_obj(0.4, 0.5, 15, 16, 25.5), cube_blue=SimpleNamespace(
+        status="stacked", on="slot", height_mm=10, footprint_xy=None, inferred_xy=(0.4, 0.5), in_notch=True))
+    plans, plan = [], prim._notch_push
+    prim._notch_push = lambda c, ways=None: (plans.append(c), plan(c, ways))[1]
+    prim.place = lambda *a, **k: False
+    assert not prim.cube_out_of_slot("cube_blue", "grasp") and len(plans) == NOTCH_PUSH_TRIES
 
 
 def test_cube_pushed_out_after_moving_the_slot(prim, monkeypatch):
@@ -612,6 +625,23 @@ def test_reset_replay():
         assert after == [] and moves, (path.name, after, moves)
 
 
+def test_arrange_replay():
+    """`arrange` toward a spread layout (tests/data/arrange, 2026-12-07; target: reach_03_expert's goal): today's scene, the
+    blue cube on the white one in the notch, is left for a person before anything moves; with the blue cube on the
+    glass instead, the white cube comes out of the notch (lifted to its place when it fits, 2026-12-08) and every rigid object reaches its place (the mock's rope,
+    one rigid piece, cannot follow it along the frame)."""
+    import importlib.util
+    from pathlib import Path
+    here = Path(__file__).parent / "data/arrange"
+    spec = importlib.util.spec_from_file_location("reset_replay", here.parents[1].parent / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    _, after, moves = rr.replay(here / "cube_on_cube.npz", say=False, target=here / "target_spread.npz")
+    assert moves == [] and len(after) == 1 and "cube_blue" in after[0] and "a person" in after[0], (after, moves)
+    _, after, moves = rr.replay(here / "white_in_notch.npz", say=False, target=here / "target_spread.npz")
+    assert all(a.startswith("rope") for a in after) and any(m.startswith("cube_white out of slot") for m in moves), (after, moves)
+
+
 def _poses(prim):
     """[(label, commanded pose)] of every step from here on."""
     out, on = [], prim.on_step
@@ -721,7 +751,7 @@ def test_cube_off_the_pan_in_a_cluster(prim):
     prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim33_cube_on_pan.npz"))
     plan = prim._off_pan_plan("cube_white")
     assert not isinstance(plan, str), plan
-    assert prim.cube_off_pan("cube_white") is False and ("cube_white off pan: push", False) in prim.log  # done (the mock scene stays)
+    assert prim.cube_off_pan("cube_white") and ("cube_white off pan: push", False) in prim.log  # done (follow puts it beside the pan)
 
 
 def test_rope_grasped_where_it_goes_out_of_sight(prim):
@@ -867,7 +897,7 @@ def test_notch_push_again_and_lift_out_after_prim46(prim):
     """prim_46 (2026-12-02): after one push the cube was still in; the second push, from the pan's side, was refused on
     the way down ("lowering cube_white onto pan": the cube passed as held). Now nothing is refused for that: the cube is
     pushed again, then lifted out (the tips may come down onto the rope) and put down where there is room."""
-    rr = _follow(prim)
+    rr = _follow(prim, push_off=False)  # the pushes leave it in, as on the robot
     prim.scene.clear(); prim.scene.update(rr.load_scene(Path(__file__).parent / "data/scenes/prim46_after_one_push.npz"))
     prim.cube_out_of_slot("cube_white", "push")
     labels = [l for l, b in prim.log]
@@ -929,3 +959,39 @@ def test_rope_move_keeps_a_grasp_spot(prim):
     inward = np.subtract((0.44, 0.45), p) / np.linalg.norm(np.subtract((0.44, 0.45), p))
     assert not prim._rope_off_frame(p, -inward * 3 * cf.MM)  # closer to the frame, still no spot: refused
     assert prim._rope_off_frame(p, inward * 25 * cf.MM)  # 25 mm in: a spot again
+
+
+def test_turn_error_and_chamfer():
+    """Kei, 2026-12-08: arrange matches the slot's and the pan's angle by their outlines; the slot looks the same
+    turned by 180 deg, the pan (handle) does not."""
+    from cloudgripper_wm.primitives import chamfer_mm, turn_error_deg
+    rot = lambda p, deg: (p - p.mean(0)) @ np.array([[np.cos(np.radians(deg)), np.sin(np.radians(deg))],
+                                                     [-np.sin(np.radians(deg)), np.cos(np.radians(deg))]]) + p.mean(0)
+    slot = np.array(_obj(0.5, 0.5, 40, 15).footprint_xy, float)
+    assert chamfer_mm(slot, slot) == 0 and 3 < chamfer_mm(slot, slot + [10 * cf.MM, 0]) <= 10
+    assert abs(turn_error_deg(slot, rot(slot, 40)) - 40) < 1.5
+    assert abs(turn_error_deg(slot, rot(slot, 170)) + 10) < 1.5  # the same outline 10 deg the other way
+    pan = np.array(_pan(0.5, 0.5).footprint_xy, float)
+    assert abs(turn_error_deg(pan, rot(pan, 120)) - 120) < 1.5
+
+
+def test_arrange_turns_the_slot():
+    """arrange turns the slot onto its place's angle (mock: the clamped slot turns with the tips), then stops."""
+    import importlib.util
+    from pathlib import Path
+    from cloudgripper_wm.perception.scene_tracker import load_states
+    here = Path(__file__).parent / "data/arrange"
+    spec = importlib.util.spec_from_file_location("reset_replay", here.parents[1].parent / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    goal = load_states(here / "target_spread.npz")
+    start = rr.load_scene(here / "target_spread.npz")  # the same scene, the slot 15 mm farther in: only its angle differs
+    shift = np.array([-15 * cf.MM, 0.0])
+    start["slot"].footprint_xy, start["slot"].xy = start["slot"].footprint_xy + shift, start["slot"].xy + shift
+    fp = np.asarray(start["slot"].footprint_xy, float)
+    c, t = fp.mean(0), np.radians(50)
+    goal["slot"]["footprint_xy"] = ((fp - c) @ np.array([[np.cos(t), np.sin(t)], [-np.sin(t), np.cos(t)]]) + c).tolist()
+    goal["slot"]["xy"] = list(start["slot"].xy)
+    _, after, moves = rr.replay(start, say=False, target=goal)
+    assert any(m.startswith("turn slot") for m in moves), moves
+    assert not any(a.startswith("slot") for a in after), (after, moves)

@@ -158,3 +158,61 @@ def test_cover_and_shape_episodes(setup):
         assert pts[:, :2].min() >= 0.05 - 1e-9 and pts[:, :2].max() <= 0.95 + 1e-9 and 0 <= pts[:, 2].min()
         if kind != "box":
             assert np.abs(np.diff(pts[:, :2], axis=0)).max() <= 0.1
+
+
+def test_diag_episodes(setup):
+    """Kei, 2026-12-07: diagonal passes; 1-2 primitives in every third episode only; each step's largest axis uniform
+    over the env's full limit (not play's smaller steps); paths stay in the arm's range, ends near opposite corners."""
+    from cloudgripper_wm import cover as cv
+    prim, rec, scene, out = setup
+    check = lambda p, ref=None, out=None: (Path(out).mkdir(parents=True, exist_ok=True), ("pass", ["ok"]))[1]
+    assert collect(prim, rec, out, 3, np.random.default_rng(3), check=check, kind="diag") == "done"
+    events = [json.loads(l) for l in (out / "session.jsonl").read_text().splitlines()]
+    assert [e["primitives"] for e in events if e["event"] == "episode"][:2] == [0, 0]
+    assert 1 <= [e["primitives"] for e in events if e["event"] == "episode"][2] <= 2
+    assert all(e["passes"] >= 1 for e in events if e["event"] == "diag")
+    acts = np.concatenate([np.load(e / "steps.npz")["action"] for e in sorted((out / "episodes").glob("ep_*"))[:2]])
+    share = (np.abs(acts[:, :3]) / np.asarray(prim.u.max_delta)[:3]).max(1)
+    share = share[share > 1e-6]
+    assert share.max() <= 1 + 1e-5 and share.max() > 0.9 and np.median(share) > 0.35  # spread over the full range
+    lo, hi = prim.u._x_range, prim.u._y_range
+    for seed in range(20):
+        path = cv.diag_path(np.random.default_rng(seed), lo, hi)
+        assert path[:, 0].min() >= lo[0] - 1e-9 and path[:, 0].max() <= lo[1] + 1e-9
+        assert np.abs(path[-1, :2] - path[0, :2]).min() >= (hi[1] - hi[0]) - 2 * cv.DIAG_INSET - 1e-9  # opposite corners
+
+
+@pytest.mark.parametrize("name", ["blue_next_to_rope", "push_slot"])
+def test_task_demos(tmp_path, name):
+    """Kei, 2026-12-08: seen-task demos from the shared start layout (cloudgripper_wm/task_layouts/robot20): each demo
+    an arrange episode and then the task episode, both recorded; the goal checked afterwards (the mock scene follows
+    the carry and the push as reset_replay predicts them)."""
+    from cloudgripper_wm import seen_tasks
+    here = Path(__file__).parents[1]
+    spec = importlib.util.spec_from_file_location("reset_replay", here / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    keep = {k: getattr(cf, k) for k in list(cf.CELL20) + ["_FRAME"]}
+    task = seen_tasks.load(here / "cloudgripper_wm/task_layouts/robot20/tasks.json", name)
+    scene = rr.load_scene(here / "cloudgripper_wm/task_layouts/robot20/start_layout.npz")  # already in place
+    for o in scene.values():  # no top-view masks: the mock's pictures never change, the lift check would fail
+        o.mask_top = o.top_ref_mask = None
+    tracker = SimpleNamespace(start=lambda b, t: scene, step=lambda b, t: scene, refresh=lambda b, t: scene)
+    RobotPool.configure(["robot20"])
+    env = FilteredCloudGripperWrapper(CloudGripperEnv(use_mock=True, dwell_time=0, reset_dwell_time=0, max_delta=PLAY_MAX_DELTA), tracker=tracker)
+    try:
+        env.reset()
+        rec = Recorder(env, tmp_path)
+        prim = Primitives(env, on_step=rec.step)
+        rr.follow(prim, scene)
+        check = lambda p, ref=None, out=None: (Path(out).mkdir(parents=True, exist_ok=True), ("pass", ["ok"]))[1]
+        assert collect(prim, rec, tmp_path, 1, np.random.default_rng(0), check=check, kind="task", task=task) == "done"
+        events = [json.loads(l) for l in (tmp_path / "session.jsonl").read_text().splitlines()]
+        ends = [e for e in events if e["event"] == "episode_end"]
+        assert [e["kind"] for e in ends] == ["arrange", "task"] and ends[0]["left"] == []
+        assert ends[1]["reached"] and ends[1]["steps"] > 0
+        assert sorted(p.name for p in (tmp_path / "episodes").glob("ep_*")) == ["ep_00000", "ep_00001"]
+    finally:
+        env.close()
+        for k, val in keep.items():
+            setattr(cf, k, val)

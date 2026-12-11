@@ -14,6 +14,7 @@ ponytail: `collision_filter.use_cell` is module-wide, so all robots of one proce
 """
 from __future__ import annotations
 
+import functools
 import json
 import time
 
@@ -37,6 +38,12 @@ CELL_PARK = {"robot20": (0.5, 0.95)}
 CELL_XY_RANGE = {"robot20": ((0.05, 0.95), (0.05, 0.95))}
 
 
+@functools.lru_cache(maxsize=None)
+def _processor(*paths) -> CloudGripperImageProcessor:
+    """One per cell (it reads two files and fits a regression: 7% of an arrange search, a mock env per expansion, 2026-12-11)."""
+    return CloudGripperImageProcessor(*paths)
+
+
 class FilteredCloudGripperWrapper(gym.Wrapper):
     def __init__(self, env: gym.Env, log_path: str | None = None, tracker=None) -> None:
         """`log_path`: a .jsonl that gets one line per blocked action. `tracker`: for tests (default: SceneTracker)."""
@@ -46,7 +53,7 @@ class FilteredCloudGripperWrapper(gym.Wrapper):
         collision_filter.use_cell(self._name)
         u._gripper_range = CELL_GRIPPER_RANGE.get(self._name, GRIPPER_RANGE)
         u._x_range, u._y_range = CELL_XY_RANGE.get(self._name, (u._x_range, u._y_range))
-        self._proc = CloudGripperImageProcessor(*_calibration_paths(self._name))
+        self._proc = _processor(*_calibration_paths(self._name))
         if tracker is None:
             from cloudgripper_wm.perception import SceneTracker  # here: it loads SAM 2 onto the GPU
             tracker = SceneTracker(self._name)

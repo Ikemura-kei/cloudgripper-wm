@@ -1,0 +1,17 @@
+{
+ "source": "Kei, 2026-12-08: roomy layout (replaces layout C if it tests well): the rope as at the end of play_4 episode 177 (frame 0038, rope_source_top.jpg), the pan, slot and cubes (layout C's outlines) placed by search for the largest smallest gap (15.7 mm, rope included), 15 mm from the frame; task numbers by scripts/debug/task_margin.py (50 perturbed starts): push_slot 100%, rope_end_to_spot 98%; blue_to_spot replaced by blue_next_to_rope (Kei, 2026-12-09: spot chosen at the start, see seen_tasks.py)",
+ "layout": "start_layout.npz",
+ "push_slot": {
+  "direction": [
+   0.7071,
+   0.7071
+  ],
+  "mm": 20
+ },
+ "rope_end_to_spot": {
+  "spot": [
+   0.2205,
+   0.2933
+  ]
+ }
+}

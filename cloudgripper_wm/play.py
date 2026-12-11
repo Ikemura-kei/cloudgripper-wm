@@ -100,13 +100,16 @@ class Recorder:
 
 
 def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_every: int = CHECK_EVERY, kind: str = "play",
-            cover_from=()) -> str:
+            cover_from=(), task=None) -> str:
     """Run `episodes` play episodes into `out` (continuing the episode numbers already there). `check(prim, out=DIR)`
     is the self-check (default `self_check.self_check`, against the robot's reference in git; DIR keeps its
     pictures and log); it returns (status, lines). Returns "done" or the reason it stopped.
     kind "cover" / "shape" (Kei, 2026-12-04; cloudgripper_wm/cover.py): 1 to 3 primitives, then the empty arm through
     the least-visited cells (counted over the sessions `cover_from`, `out` included) / along shapes, up to
-    cover.SEGMENT_STEPS steps an episode."""
+    cover.SEGMENT_STEPS steps an episode.
+    kind "task" (Kei, 2026-12-08; `seen_tasks.load`): `episodes` demos of `task`, each two episodes: the scene arranged
+    to the task's start layout (kind "arrange", training data too), then the task from start to finish (kind "task";
+    whether its goal was reached is logged)."""
     from cloudgripper_wm import cover as cv
     occ = None
     if kind == "cover":
@@ -150,6 +153,8 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
     first = len(list((out / "episodes").glob("ep_*")))
     log("session", episodes=episodes, first=first, kind=kind, **({"cover_from": [str(d) for d in cover_from], "poses_counted": n_seen} if occ else {}))
     due = "start"
+    if kind == "task":
+        return _collect_task(prim, rec, task, episodes, first, check_every, log, stop, self_checked, save_scene)
     for ep in range(first, first + episodes):
         if due:
             if not self_checked(due):
@@ -170,8 +175,10 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
                 return stop("scene not fit after a reset: " + "; ".join(hard))
         rec.start(ep)
         prim.failed = set()  # what failed is drawn first again only in the next episode (PLAY_RESTORE)
-        lo, hi = EPISODE_PRIMITIVES if kind == "play" else cv.COVER_PRIMITIVES
+        lo, hi = EPISODE_PRIMITIVES if kind == "play" else cv.DIAG_PRIMITIVES if kind == "diag" else cv.COVER_PRIMITIVES
         k = int(rng.integers(lo, hi + 1))
+        if kind == "diag" and (ep + 1) % cv.DIAG_PERTURB_EVERY:  # diag: primitives every third episode only (3, 6, ...)
+            k = 0
         log("episode", episode=ep, primitives=k, kind=kind)
         done = 0
         while done < k and rec.n < MAX_STEPS:
@@ -193,9 +200,62 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
         if kind != "play" and not due:  # a surprise: the self-check first, no segment
             prim.goto(f"{kind}: up", z=1.0)
             n0 = rec.n
-            got = cv.cover(prim, rec, rng, occ) if kind == "cover" else cv.shape(prim, rec, rng)
-            log(kind, episode=ep, steps=rec.n - n0, **({"waypoints_reached": got} if kind == "cover" else {"shapes": got}))
+            got = cv.cover(prim, rec, rng, occ) if kind == "cover" else cv.shape(prim, rec, rng) if kind == "shape" else cv.diag(prim, rec, rng)
+            log(kind, episode=ep, steps=rec.n - n0, **({"waypoints_reached": got} if kind == "cover" else {"shapes": got} if kind == "shape" else {"passes": got}))
         log("episode_end", episode=ep, steps=rec.end(), primitives=done)
         if not due and (ep - first + 1) % check_every == 0:
             due = f"every {check_every} episodes"
     return "done"
+
+
+ARRANGE_TRIES = 3  # kind "task": arranges before a demo's start counts as unreachable (a person)
+
+
+def _collect_task(prim, rec, task, demos: int, ep: int, check_every: int, log, stop, self_checked, save_scene) -> str:
+    """kind "task" of `collect`: per demo an arrange episode, then the task episode. Stops for a person when the
+    arrange leaves a rigid object out of place (the rope roughly placed is fine)."""
+    import copy
+    due, done, missed = "start", 0, 0
+    while done < demos:
+        if missed >= 3:  # a task that keeps failing needs a look, not more tries
+            return stop(f"task {task['name']}: goal not reached 3 times in a row")
+        if due:
+            if not self_checked(due):
+                return stop(f"self-check failed twice ({due})")
+            due = None
+        for _ in range(ARRANGE_TRIES):  # a fresh arrange when one stops short (demos_1, 2026-12-11: twice one object
+            # from the layout, then the search's no-gain stop); each its own episode
+            prim.failed = set()
+            rec.start(ep)
+            log("episode", episode=ep, kind="arrange", task=task["name"])
+            left = prim.arrange(task["layout"])  # ends parked, looked at
+            log("episode_end", episode=ep, steps=rec.end(), kind="arrange", left=left)
+            ep += 1
+            hard = [p for p in left if not p.startswith("rope")]
+            if not hard:
+                break
+        if hard:
+            save_scene(f"ep_{ep - 1:05d}_arrange_left")
+            return stop("arrange left: " + "; ".join(hard))
+        start = {n: copy.copy(s) for n, s in prim.env.states.items()}
+        if task["reached"](start, start):  # the goal already met at the start: no demo (demos_1 rope_end_to_spot
+            # episodes 10 and 12, 2026-12-11: the roomy layout's rope end is 15 mm from the spot, inside ROPE_GOAL_MM 20)
+            log("task_skipped", episode=ep, task=task["name"], why="goal met at the start")
+            missed += 1
+            continue
+        rec.start(ep)
+        log("episode", episode=ep, kind="task", task=task["name"])
+        prim.surprise = None
+        ok = task["run"](prim, start)
+        steps = rec.end()
+        prim.scene_check()  # parked, looked at again: not recorded
+        reached = bool(task["reached"](start, prim.env.states))
+        log("episode_end", episode=ep, steps=steps, kind="task", task=task["name"], ok=ok, reached=reached, surprise=prim.surprise)
+        ep += 1
+        done, missed = done + reached, 0 if reached else missed + 1
+        if prim.surprise:
+            due = f"surprise: {prim.surprise}"
+        elif (done and done % check_every == 0) and reached:
+            due = f"every {check_every} demos"
+    return "done"
+

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import functools
 import cv2
 import numpy as np
 
@@ -158,11 +159,21 @@ def rot_for(angle) -> float:
 
 def finger_polys(pose) -> list[np.ndarray]:
     """The two finger tips as (4, 2) polygons in robot x, y."""
-    th = turned(pose[3])
-    c = np.array(pose[:2], float) + TOOL_OFFSET + np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]]) @ TOOL_OFFSET_TURNING
-    ax, across = np.array([np.cos(th), np.sin(th)]), np.array([-np.sin(th), np.cos(th)])
+    return list(fingers_many(np.asarray(pose, float)[None])[0])
+
+
+def fingers_many(poses) -> np.ndarray:
+    """finger_polys for (P, 5) poses at once: (P, 2, 4, 2) (2026-12-10: one call per pose was 15% of the arrange search)."""
+    poses = np.asarray(poses, float)
+    th = turned(poses[:, 3])
+    co, si = np.cos(th), np.sin(th)
+    tx, ty = TOOL_OFFSET_TURNING
+    c = poses[:, :2] + np.asarray(TOOL_OFFSET, float) + np.stack([co * tx - si * ty, si * tx + co * ty], -1)
+    ax, across = np.stack([co, si], -1), np.stack([-si, co], -1)
     a, b = FINGER_MM[0] / 2 * MM * ax, FINGER_MM[1] / 2 * MM * across
-    return [c + s * sep_mm(pose[4]) / 2 * MM * ax + np.array([a + b, a - b, -a - b, -a + b]) for s in (-1, 1)]
+    corners = np.stack([a + b, a - b, -a - b, -a + b], 1)  # (P, 4, 2)
+    sep = (np.full(len(poses), FINGER_SEP_MM) if GRIP_TO_SEP_MM is None else np.interp(poses[:, 4], *zip(*GRIP_TO_SEP_MM))) / 2 * MM
+    return np.stack([c[:, None] + s * (sep[:, None] * ax)[:, None] + corners for s in (-1, 1)], 1)
 
 
 def _raster(polys) -> np.ndarray:
@@ -172,11 +183,33 @@ def _raster(polys) -> np.ndarray:
     return m
 
 
+def _outline_raster(footprint_xy) -> np.ndarray:
+    """_raster of one outline, cached (read-only): the same outlines are rasterised at every check of a move and across
+    an arrange search (2026-12-11: 6% of it)."""
+    fp = np.ascontiguousarray(footprint_xy, float)
+    return _outline_raster_b(fp.tobytes(), fp.shape)
+
+
+@functools.lru_cache(maxsize=128)  # 132 KB each: 17 MB a process
+def _outline_raster_b(b: bytes, shape: tuple) -> np.ndarray:
+    m = _raster([np.frombuffer(b).reshape(shape)])
+    m.setflags(write=False)
+    return m
+
+
 def _grow(m: np.ndarray, mm: float) -> np.ndarray:
     r = int(round(mm * MM * _PX))
+    x, y, w, h = cv2.boundingRect(m)  # only the part it can reach (2026-12-10: the whole grid each time was 19% of a search)
+    out = np.zeros_like(m)
+    if w == 0:
+        return out
+    x0, y0, x1, y1 = max(x - r - 1, 0), max(y - r - 1, 0), min(x + w + r + 1, m.shape[1]), min(y + h + r + 1, m.shape[0])
+    sub = m[y0:y1, x0:x1]
     if r > 10:  # a big disc kernel is slow (ROPE_LOCAL_MM: 15 of a check's 17 ms); the distance transform takes 0.3 ms
-        return (cv2.distanceTransform((m == 0).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE) <= r + 0.5).astype(np.uint8)
-    return cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        out[y0:y1, x0:x1] = cv2.distanceTransform((sub == 0).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE) <= r + 0.5
+    else:
+        out[y0:y1, x0:x1] = cv2.dilate(sub, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    return out
 
 
 def _frame() -> np.ndarray:
@@ -197,7 +230,7 @@ def _obstacles(states, held=()) -> tuple[dict, dict]:
     ponytail: a held object's own outline is taken as inside the fingers' (true for a cube or the slot held low);
     the pan held by its handle sticks out up to 16 mm, unchecked."""
     tops = {n: s.height_mm for n, s in states.items() if n not in held and s.status == "on_glass" and s.footprint_xy is not None}
-    masks = {n: _raster([states[n].footprint_xy]) for n in tops}
+    masks = {n: _outline_raster(states[n].footprint_xy) for n in tops}
     for n, s in states.items():
         if n in held or (s.status == "stacked" and s.on in held):  # in the grasp, or on what is: moves with it
             continue
@@ -287,10 +320,11 @@ def check(pose0, pose1, states, held=(), soft=(), ignore=()) -> Verdict:
     mid = pose0.copy(); mid[:2] = end[:2]
     path = [pose0 + (mid - pose0) * t for t in np.linspace(0, 1, SAMPLES)]
     path += [mid + (end - mid) * t for t in np.linspace(0, 1, SAMPLES)[1:]] if end[3] != pose0[3] else []
-    swept = _raster([_hull(a, b) for p, q in zip(path, path[1:] + path[-1:]) for a, b in zip(finger_polys(p), finger_polys(q))])
+    fs = fingers_many(path)
+    swept = _raster([_hull(a, b) for p, q in zip(fs, np.concatenate([fs[1:], fs[-1:]])) for a, b in zip(p, q)])
     reach = _grow(swept, CONTACT_MM)
     if "rope" in masks:
-        masks["rope"] &= _grow(swept, ROPE_LOCAL_MM)
+        masks["rope"] = masks["rope"] & _grow(swept, ROPE_LOCAL_MM)  # not in place: the raster is cached
 
     # lowering: nothing may be under a finger that ends below its top
     tip0, tip1 = tip_mm(pose0[2]), tip_mm(pose1[2])

@@ -5,7 +5,7 @@ The arm visits a fixed list of poses (`_plan`) through the filtered env like eve
 at the same pose:
 - every axis got there and the gripper looks as it did: in the top view, the yellow block (the gripper's fixed
   anchor; it moves with x, y and height, not with the rotation) and the claw under it (the finger linkages; the
-  cable's thin yellow stripe is opened away). Each mask must lie within NEAR_PX of the reference's (`_near`:
+  cable's thin yellow stripe is opened away, and where the cable lies in either picture is left out, CABLE_PX). Each mask must lie within NEAR_PX of the reference's (`_near`:
   closing twice leaves the fingers a few px apart). The base view's yellow is reported, not judged: an object on
   the glass under the gripper hides it from below (play_1, 2026-11-27: the pan beside the check pose, 0.49 to 0.83
   at 10 poses, a false stop), and the top view alone fails every stuck axis simulated from the reference pictures;
@@ -50,6 +50,9 @@ YELLOW = ((18, 120, 120), (35, 255, 255))  # HSV ranges, cell 20
 NAVY = ((100, 70, 30), (125, 255, 160))    # the frame from below (S ~110, V ~70: the bright blue edge alone was too thin)
 FRAME_PIECE_PX = 5000  # frame pieces at least this large: it is two parts with a small gap (Kei); the blue cube is smaller
 NEAR_PX, NEAR_MIN = 6, 0.92
+CABLE_PX = 8  # the claw is compared without the servo cable's ribbon, this far around its red and brown wires (thin
+# red: a red object's body survives the opening and stays). diag_1, 2026-12-08: the cable settled a few px lower over a
+# night of turning and covered a strip of the linkage at rot135; claw 0.997 -> 0.91, a false stop; 0.985 without it
 FRAME_SHIFT_PX = 5.0   # Kei, 2026-11-27: no tight margin; healthy 0.1 to 0.3 px
 TILT_DEG = 10.0        # Kei, 2026-11-27
 RETAKES, RETAKE_S = 2, 1.0  # a failing pose is pictured again this often, this far apart, before it counts: a false
@@ -73,6 +76,14 @@ def _split(top) -> tuple[np.ndarray, np.ndarray]:
     claw[:np.where(blk.any(1))[0].max()] = False
     claw[:, :max(0, x - w // 3)] = claw[:, x + w + w // 3:] = False
     return blk, claw
+
+
+def _cable(top) -> np.ndarray:
+    """Top view: the servo cable's ribbon, CABLE_PX around its thin red-brown wires."""
+    h = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
+    red = (cv2.inRange(h, (0, 90, 40), (10, 255, 255)) | cv2.inRange(h, (165, 90, 40), (180, 255, 255))) > 0
+    body = cv2.morphologyEx(red.astype(np.uint8), cv2.MORPH_OPEN, np.ones((15, 15), np.uint8)) > 0
+    return cv2.dilate((red & ~body).astype(np.uint8), np.ones((2 * CABLE_PX + 1,) * 2, np.uint8)) > 0
 
 
 def _frame(base) -> np.ndarray:
@@ -108,7 +119,7 @@ def _near(a, b, px: int) -> float:
 
 def _measure(top, base) -> dict:
     blk, claw = _split(top)
-    return dict(block=blk, claw=claw, base=_mask(base, YELLOW), frame=_frame(base), tilt=_tilt(blk))
+    return dict(block=blk, claw=claw, cable=_cable(top), base=_mask(base, YELLOW), frame=_frame(base), tilt=_tilt(blk))
 
 
 def _plan(prim, low: bool) -> list[tuple]:
@@ -144,7 +155,9 @@ def _overlay(img, cur, ref) -> np.ndarray:
 def _judge(label, top, base, prev, ref: Path) -> tuple[list[str], dict, dict, dict]:
     """(what is wrong, the numbers, this pose's masks, the reference's) for one picture pair."""
     m, r = _measure(top, base), _measure(cv2.imread(str(ref / f"{label}_top.jpg")), cv2.imread(str(ref / f"{label}_base.jpg")))
-    nums = {key: _near(m[key], r[key], NEAR_PX) for key in ("block", "claw", "base")}
+    nums = {key: _near(m[key], r[key], NEAR_PX) for key in ("block", "base")}
+    keep = ~(m["cable"] | r["cable"])  # where the cable lies in either picture counts for neither
+    nums["claw"] = _near(m["claw"] & keep, r["claw"] & keep, NEAR_PX)
     nums |= dict(frame_px=_shift(r["frame"], m["frame"]), tilt=m["tilt"], ref_tilt=r["tilt"])
     bad = [f"{key} {nums[key]:.3f} < {NEAR_MIN}" for key in ("block", "claw") if nums[key] < NEAR_MIN]  # base: reported only
     if not nums["frame_px"] <= FRAME_SHIFT_PX:

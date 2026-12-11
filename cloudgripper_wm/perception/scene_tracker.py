@@ -98,6 +98,8 @@ CELLS = {
     ),
 }
 TOP_DRIFT_PX = 60  # a top-view mask centred farther than this outside where the base view puts the object has left it
+LOST_UNDER_PX = 15  # a cube seen only from above lies on an object lost from the top view whose base mask is this near
+# where the top view puts the cube (base px; a raised cube lands a few px off: diag_1 episode 50, the pan within 10 px)
 PAD = 14  # the proposal crop includes this much of the frame, so an object against the wall is not cut
 _CAM = Path(__file__).resolve().parents[1] / "camera_params"
 
@@ -706,11 +708,21 @@ class SceneTracker:
                 if share >= IN_NOTCH_FRAC:  # inside the slot's outline: in its notch, though more of what is around it
                     s.on = "slot"  # touched the pan in front (play_2 episode 3, 2026-12-02: read as on the pan, and
                     # cube_off_pan was drawn for a cube in the notch)
+                if s.on is None:
+                    # nothing under it from above, but an object the top view lost lies under it from below: on that one
+                    # (diag_1 episode 50, 2026-12-08: the pan under the blue cube gone from the top view, the cube read
+                    # "off_glass", the collection stopped on every restart)
+                    p = cv2.perspectiveTransform(np.float32([[np.argwhere(mt)[:, ::-1].mean(0)]]), np.linalg.inv(self.H))[0, 0]
+                    lost = {o: np.argwhere(m)[:, ::-1] for o, m in self.base.masks.items()
+                            if o not in top_seen and o not in (name, "rope") and m is not None and m.any()}
+                    d = {o: np.linalg.norm(px - p, axis=1).min() for o, px in lost.items()}
+                    if d and min(d.values()) <= LOST_UNDER_PX:
+                        s.on = min(d, key=d.get)
                 s.status = "stacked" if s.on else "off_glass"
                 # ponytail: the homography is fitted on objects lying on the glass, so a raised cube lands off.
                 # For a stacked cube, take its offset from the object under it in the top view and apply it to that
                 # object's base-view centre, which cancels most of that. Good for a drawing and a rough obstacle only.
-                c = [np.argwhere(top_seen[o])[:, ::-1].mean(0) for o in ([name, s.on] if s.on else [name])]
+                c = [np.argwhere(top_seen[o])[:, ::-1].mean(0) for o in ([name, s.on] if s.on in top_seen else [name])]
                 b = cv2.perspectiveTransform(np.float32([c]), np.linalg.inv(self.H))[0]
                 mo = self.base.masks.get(s.on) if s.on else None
                 if s.on == "slot" and mo is not None and mo.any():
@@ -722,7 +734,7 @@ class SceneTracker:
                     s.notch_share = share
                     s.in_notch = s.notch_share >= IN_NOTCH_FRAC
                 elif mo is not None and mo.any():
-                    p = b[0] - b[1] + np.argwhere(mo)[:, ::-1].mean(0)
+                    p = b[0] - b[1] + np.argwhere(mo)[:, ::-1].mean(0) if len(b) > 1 else b[0]  # under it lost from above: its own
                     # a cube on or in an object lies within its outline: pull the centre in where it does not
                     inner = np.argwhere(cv2.erode(mo.astype(np.uint8), np.ones((25, 25), np.uint8)))[:, ::-1]
                     s.inferred_px = tuple(inner[np.linalg.norm(inner - p, axis=1).argmin()].astype(float)) if len(inner) else tuple(p)

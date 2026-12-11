@@ -315,3 +315,26 @@ def test_handoff_finds_a_cube_read_as_on_the_slot():
     tr.states["cube_white"].in_notch, tr._tried = True, {}  # in the notch the slot hides it: not prompted
     tr._handoff(grey)
     assert len(prompts) == 1
+
+
+def test_cube_on_an_object_lost_from_above():
+    """diag_1 episode 50 (2026-12-08): the pan under the blue cube was gone from the top view; nothing lay under the
+    cube from above, it read "off_glass" and the collection stopped. An object lost from above that lies under it from
+    below is what it sits on; with nothing there it stays off the glass."""
+    from types import SimpleNamespace
+    tr = st.SceneTracker.__new__(st.SceneTracker)
+    tr.base, tr.top = SimpleNamespace(masks={}), SimpleNamespace(masks={})
+    tr._top_sat, tr._top_hsv, tr.H = None, np.zeros((720, 1280, 3), np.uint8), np.eye(3)
+    tr._px_to_xy = lambda pts: np.asarray(pts, float).reshape(-1, 2) / 1000
+    tr.states = {n: st.ObjectState(n, "unaccounted") for n in st.INVENTORY}
+
+    def sq(shape, y, x, h):
+        m = np.zeros(shape, bool)
+        m[y:y + h, x:x + h] = True
+        return m
+    tr.base.masks["pan"] = sq((480, 640), 200, 300, 70)  # seen from below only
+    tr.top.masks["cube_blue"] = sq((720, 1280), 250, 310, 40)  # over it
+    s = tr._update()["cube_blue"]
+    assert s.status == "stacked" and s.on == "pan"
+    tr.top.masks["cube_blue"] = sq((720, 1280), 400, 500, 40)  # far from it
+    assert tr._update()["cube_blue"].status == "off_glass"
