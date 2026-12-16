@@ -1209,6 +1209,15 @@ def test_tipped_slot_stops_everything(prim):
     assert TIPPED in prim.scene_check()
     n = len(prim.log)
     assert TIPPED in prim.reset_objects() and not [l for l, _ in prim.log[n:] if not l.startswith("scene check")]
+    # read as tipped under the raised arm only (the arrange's look after a move): judged again from the park
+    assert TIPPED in prim._arrange_look(False)
+    look, seen = prim.env.look_again, []
+    def once():  # dented at the first look, solid from the park
+        prim.scene["slot"].mask_base = up if seen else u
+        seen.append(1)
+        return look()
+    prim.env.look_again = once
+    assert TIPPED not in prim._arrange_look(False) and len(seen) >= 2
 
 
 def test_slot_width_grasp_never_at_the_usual_opening():

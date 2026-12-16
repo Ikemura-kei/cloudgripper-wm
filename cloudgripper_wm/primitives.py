@@ -1280,9 +1280,12 @@ class Primitives:
         same, centres within 2 to 4 mm, the rope within 10)."""
         if not first and self.goto("arrange: up", z=1.0):
             states = self.env.look_again()
-            if "slot" in states and states["slot"].status == "on_glass" and slot_tipped(states["slot"]):
-                return [TIPPED]
-            if all(s.status == "on_glass" for s in states.values()):
+            # A slot read as tipped under the raised arm is judged from the park below (`scene_check`), not here:
+            # 2026-12-16 eval, roomy white_into_slot ep 1: after a slide, the arm still above it, the upright slot's
+            # outline had a dent beside a tip; the setup ended "tipped over: a person" and the next look, parked,
+            # found the layout arranged. The 0.83 to 0.98 of upright slots (SLOT_TIPPED_FILL) were parked looks
+            tipped = "slot" in states and states["slot"].status == "on_glass" and slot_tipped(states["slot"])
+            if not tipped and all(s.status == "on_glass" for s in states.values()):
                 return []
         return self.scene_check()
 
