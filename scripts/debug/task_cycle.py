@@ -22,7 +22,7 @@ if __name__ == "__main__":  # the arrange search spawns workers, which import th
     name, n = sys.argv[1], int(sys.argv[2])
     here = Path(".")
     import os; LAY = os.environ.get("LAYOUT", "robot20")
-    task = seen_tasks.load(here / f"cloudgripper_wm/task_layouts/{LAY}/tasks.json", name)
+    task = seen_tasks.load(here / f"cloudgripper_wm/task_layouts/{LAY}/{os.environ.get('TASK_FILE', 'tasks.json')}", name)  # TASK_FILE: e.g. eval_tasks.json
     scene = rr.load_scene(here / f"cloudgripper_wm/task_layouts/{LAY}/start_layout.npz")
     for o in scene.values():
         o.mask_top = o.top_ref_mask = None

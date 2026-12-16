@@ -8,12 +8,12 @@ A task file (JSON) holds the start layout and the tasks' fixed numbers:
    "push_slot": {"direction": [dx, dy], "mm": 30},     # the slot pushed that far
    "rope_end_to_spot": {"spot": [x, y]}}               # the rope's end nearer the spot dragged onto it
    "reach": {"poses": [[x, y], ...]},                  # gripper goal xy, cycled per demo (top height, turn 0, closed)
-   "rearrange": {"blue_spot": [x, y], "slot_push": {"direction": [dx, dy], "mm": 20}}
+   "rearrange": {"blue_spot": [x, y], "slot_slide": {"direction": [dx, dy], "mm": 20}, "order": [0, 1, 2]}
 blue_next_to_rope, white_into_slot and blue_onto_pan take no numbers. reach and rearrange (Kei, 2026-12-11 evening:
 the seen-task set is reach, white_into_slot, blue_onto_pan, rearrange; 10 demos per task per seen layout): reach moves
 only the gripper, from the park to the next of its goal poses (the pose cycles on each reached demo); rearrange from the
-layout does three primitives in a random order (prim.rng): the white cube onto the pan, the blue cube carried to a fixed
-spot, the slot pushed a fixed distance; each object within GOAL_MM / GOAL_DEG of its goal. blue_next_to_rope (Kei, 2026-12-09; replaces
+layout does three primitives (0 the white cube onto the pan, 1 the blue cube carried to a fixed spot, 2 the slot clamped and slid a
+fixed distance; Kei, 2026-12-12: pushed, it turned 18-19 deg, beyond GOAL_DEG) in the spec's "order", else a random order (prim.rng; Kei, 2026-12-12: fixed order, random orders missed); each object within GOAL_MM / GOAL_DEG of its goal. blue_next_to_rope (Kei, 2026-12-09; replaces
 blue_to_spot: on the 112 mm glass no fixed spot 40 mm or more from the cube kept room once arrange's tolerance shifted
 its neighbours, best 44%) picks its spot from the scene at the start: of the places where the cube's outline would be
 NEXT_MIN_MM to NEXT_MAX_MM from the rope and the filter lets it down, the one farthest from the cube (roomy layout, 50
@@ -100,8 +100,8 @@ def _takes_back(prim, S2):
 
 
 def _slot_goal(a: dict, start: dict) -> np.ndarray:
-    d = np.asarray(a["slot_push"]["direction"], float)
-    return np.asarray(start["slot"].xy, float) + d / np.linalg.norm(d) * float(a["slot_push"]["mm"]) * cf.MM
+    d = np.asarray(a["slot_slide"]["direction"], float)
+    return np.asarray(start["slot"].xy, float) + d / np.linalg.norm(d) * float(a["slot_slide"]["mm"]) * cf.MM
 
 
 def _run(prim, name: str, a: dict, start: dict, last: dict) -> bool:
@@ -111,10 +111,10 @@ def _run(prim, name: str, a: dict, start: dict, last: dict) -> bool:
         last["xy"], last["target"] = np.asarray(prim.u._target_pos[:2], float), np.array([x, y])
         return ok
     if name == "rearrange":
-        d = a["slot_push"]["direction"]
+        d = a["slot_slide"]["direction"]
         steps = [lambda: prim.cube_onto_pan("cube_white"), lambda: prim.pick_place("cube_blue", np.asarray(a["blue_spot"], float)),
-                 lambda: prim.push("slot", np.asarray(d, float), float(a["slot_push"]["mm"]))]
-        order = prim.rng.permutation(3) if prim.rng is not None else range(3)
+                 lambda: prim.slide("slot", np.asarray(d, float), float(a["slot_slide"]["mm"]))]
+        order = a.get("order") or (prim.rng.permutation(3) if prim.rng is not None else range(3))
         return all(steps[i]() for i in order)
     if name == "blue_next_to_rope":
         spot = rope_side_spot(prim)
@@ -181,15 +181,16 @@ def _reached(name: str, a: dict, start: dict, now: dict, last: dict) -> bool:
 TASKS = ("blue_next_to_rope", "white_into_slot", "blue_onto_pan", "push_slot", "rope_end_to_spot", "reach", "rearrange")
 
 
-def load(path, name: str) -> dict:
+def load(path, name: str, first_pose: int = 0) -> dict:
     """The task `name` from task file `path`: dict(name, layout (load_states), run(prim, start) -> bool,
-    reached(start, now) -> bool), start and now being tracker states."""
+    reached(start, now) -> bool), start and now being tracker states. first_pose: reach's pose counter at the start
+    (a session continued: its reached demos so far, so a restart does not repeat a goal pose)."""
     from cloudgripper_wm.perception.scene_tracker import load_states  # here: that module loads torch
     if name not in TASKS:
         raise KeyError(f"{name}: not one of {TASKS}")
     path = Path(path)
     spec = json.loads(path.read_text())
-    a, last = spec.get(name, {}), {}  # last: reach's run -> reached (the commanded xy) and its pose counter
+    a, last = spec.get(name, {}), {"k": first_pose}  # last: reach's run -> reached (the commanded xy) and its pose counter
     return dict(name=name, layout=load_states(path.parent / spec["layout"]),
                 run=lambda prim, start: _run(prim, name, a, start, last),
                 reached=lambda start, now: _reached(name, a, start, now, last))

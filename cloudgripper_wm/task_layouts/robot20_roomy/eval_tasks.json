@@ -1,0 +1,74 @@
+{
+ "source": "Kei, 2026-12-13: held-out reach cases for the roomy layout's trial evaluation (the goal bank): 10 goal poses drawn (seed 20261213) inside the box the demos' 3 reach poses span (15 mm inside the glass), each at least 0.12 (17 mm) from the others, the demos' poses and the park; recorded like the demos (collect_play --kind task), never exported for training. Kei, 2026-12-14: 2 more poses (seed 20261214, same rules) for 12 cases, appended so the 10 recorded keep their order; rearrange as in tasks.json (the demos' spec; the goal bank's cases differ by the start's placement).",
+ "layout": "start_layout.npz",
+ "reach": {
+  "poses": [
+   [
+    0.613,
+    0.163
+   ],
+   [
+    0.336,
+    0.655
+   ],
+   [
+    0.279,
+    0.33
+   ],
+   [
+    0.658,
+    0.279
+   ],
+   [
+    0.618,
+    0.403
+   ],
+   [
+    0.536,
+    0.286
+   ],
+   [
+    0.536,
+    0.606
+   ],
+   [
+    0.39,
+    0.406
+   ],
+   [
+    0.283,
+    0.202
+   ],
+   [
+    0.155,
+    0.377
+   ],
+   [
+    0.183,
+    0.537
+   ],
+   [
+    0.692,
+    0.5
+   ]
+  ]
+ },
+ "rearrange": {
+  "blue_spot": [
+   0.64,
+   0.42
+  ],
+  "slot_slide": {
+   "direction": [
+    1.0,
+    0.0
+   ],
+   "mm": 20
+  },
+  "order": [
+   0,
+   1,
+   2
+  ]
+ }
+}

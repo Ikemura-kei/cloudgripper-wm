@@ -95,9 +95,26 @@ def _todo(S, T):
     return [n for n in RIGID if n in S and T.get(n, {}).get("status") == "on_glass"]
 
 
+def tol_mm(S, n, T) -> float:
+    """How near its place rigid object n must be to count as placed: ARRANGE_TOL_MM, or ARRANGE_CROWD_TOL_MM while a
+    rigid neighbour lies more than ARRANGE_GAP_SLACK_MM nearer it than in the layout T (each within the tolerance,
+    the two together can close a gap the task's grasps need)."""
+    s = _on(S, n)
+    if s is None or n not in T:
+        return P.ARRANGE_TOL_MM
+    for m in RIGID:
+        o = _on(S, m)
+        if m == n or o is None or T.get(m, {}).get("status") != "on_glass":
+            continue
+        want = P._gap_mm(np.asarray(T[n]["footprint_xy"], float), np.asarray(T[m]["footprint_xy"], float))
+        if P._gap_mm(np.asarray(s.footprint_xy, float), np.asarray(o.footprint_xy, float)) < want - P.ARRANGE_GAP_SLACK_MM:
+            return P.ARRANGE_CROWD_TOL_MM
+    return P.ARRANGE_TOL_MM
+
+
 def _placed(S, n, T) -> bool:
     d, deg = _off(S, n, T)
-    return d <= P.ARRANGE_TOL_MM and abs(deg) <= P.ARRANGE_TURN_DEG
+    return d <= tol_mm(S, n, T) and abs(deg) <= P.ARRANGE_TURN_DEG
 
 
 def _covered(S, n, T) -> list:
@@ -183,9 +200,9 @@ def _slot_carry(p, S, n, s, xy, deg):
 def moves(p, T, tried, n, aside: bool, tol=None) -> list[Move]:
     """The moves of rigid object `n` the filter allows now: towards its place (and its turn), or aside (`aside`).
     `tried(label)`: True for a move not to plan again. tol: (mm, deg) below which it is not moved toward its place or
-    turned (default ARRANGE_TOL_MM, ARRANGE_TURN_DEG; the polish passes tighter ones)."""
-    tol_mm, tol_deg = tol or (P.ARRANGE_TOL_MM, P.ARRANGE_TURN_DEG)
+    turned (default `tol_mm`, ARRANGE_TURN_DEG; the polish passes tighter ones)."""
     S = p.env.states
+    tol_d, tol_deg = tol or (tol_mm(S, n, T), P.ARRANGE_TURN_DEG)
     s = _on(S, n)
     if s is None:
         return []
@@ -203,7 +220,7 @@ def moves(p, T, tried, n, aside: bool, tol=None) -> list[Move]:
         # the whole way, or short of it (within the tolerance, or half): a full push of the slot back took the rope and
         # a cube along against the frame, 15 of its 20 mm fitted (push_slot, 2026-12-08)
         dirs = [(to / np.linalg.norm(to), mm, "place") for mm in sorted({min(d, P.ARRANGE_MOVE_MM), max(d - 10, 5.0), d / 2}, reverse=True)] \
-            if d > tol_mm else []
+            if d > tol_d else []
     ok_frame = lambda S2: p._edge_mm(n, S2[n]) >= P.EDGE_MM
     clamp = next(((c, th, g) for c, th, g in p._grasp_spots(n, s, lift=False) if p._lower(c, th, g).allowed), None)
     seen = [*getattr(p, "_arrange_seen", {}).get(n, []), np.asarray(s.xy, float)]  # nor where it is: a search worker
@@ -219,7 +236,7 @@ def moves(p, T, tried, n, aside: bool, tol=None) -> list[Move]:
             c, th, g = clamp
             rot = cf.rot_for(th)
             down = [*p._cmd(c, rot).values(), 0.0, rot, p.closed]
-            if not tried(label) and cf.check(down, [*p._cmd(np.asarray(c) + v, rot).values(), 0.0, rot, p.closed], S, [n]).allowed:
+            if not tried(label) and not p._shoves_along(n, u, mm, S) and cf.check(down, [*p._cmd(np.asarray(c) + v, rot).values(), 0.0, rot, p.closed], S, [n]).allowed:
                 S2 = _shifted(S, {n: v})
                 if ok_frame(S2):
                     out.append(Move(label, lambda u=u, mm=mm: p.slide(n, u, mm), S2, n, kind, _swept(S, n, v)))
@@ -243,14 +260,14 @@ def moves(p, T, tried, n, aside: bool, tol=None) -> list[Move]:
             label = f"arrange: carrying {n} aside to {np.round(spot, 3) if spot is not None else None}"
             if spot is not None and not tried(label):
                 out.append(Move(label, lambda spot=spot: p.pick_place(n, spot), _shifted(S, {n: spot - np.asarray(s.xy, float)}), n, "aside"))
-        elif d > tol_mm:
+        elif d > tol_d:
             label = f"arrange: carrying {n} to its place"
             if not tried(label) and _fits_at(p, n, _shifted(S, {n: to})):
                 out.append(Move(label, lambda: p.pick_place(n, goal), _shifted(S, {n: to}), n, "place"))
     if n == "slot":  # carried (Kei, 2026-12-11: the slot can be carried too; slot_carry_1): to its place, turned on
         # the way, or aside to a spot clear of the other places (Kei: slot and pan on each other's place, one parked)
         free = _free_place(p, S, T, n) if aside else None
-        for kind, to_xy, turn in ([("place", goal, deg)] if d > tol_mm or abs(deg) > tol_deg else []) if not aside else \
+        for kind, to_xy, turn in ([("place", goal, deg)] if d > tol_d or abs(deg) > tol_deg else []) if not aside else \
                 ([("aside", np.asarray(s.xy, float) + free, 0.0)] if free is not None and np.linalg.norm(free) > 0 else []):
             label = f"arrange: carrying {n} to its place, turned {turn:.0f} deg" if kind == "place" else \
                 f"arrange: carrying {n} aside to {np.round(to_xy, 3)}"
@@ -271,6 +288,29 @@ def moves(p, T, tried, n, aside: bool, tol=None) -> list[Move]:
         if not tried(label) and clear and ok_frame(S2):
             out.append(Move(label, lambda: p.turn(n, deg), S2, n, "turn"))
     return out
+
+
+EXACT_GAIN = 0.9  # exact_move: the scene's score (arrange_search.score) must fall by this much: the object's own term (at least 1) gone, nothing else worse
+
+
+def exact_move(p, T, tried) -> Move | None:
+    """One move that puts a rigid object right onto its place, taken before any search (Kei, 2026-12-14: the search
+    moved a cube aside and back when it could be carried there at once): of the carries to the place that the filter
+    allows now (the cubes, the slot turned on the way; `moves`' "place" moves), the one leaving the scene's score lowest,
+    when it falls by EXACT_GAIN (the object placed, no other object's cost higher). None: the search decides."""
+    from cloudgripper_wm.arrange_search import score
+    S = p.env.states
+    now, best = score(S, T), None
+    for n in RIGID:
+        if _on(S, n) is None or T.get(n, {}).get("status") != "on_glass":
+            continue
+        if any(f" {n} " in label and "(aside)" in label for label, _ in (p._done or [])):  # moved aside by the search
+            continue  # this arrange: not undone (bank_a white_into_slot ep 18, 2026-12-14: slot pushed aside, carried back, slid aside, ...)
+        for m in moves(p, T, tried, n, False):
+            if m.kind == "place" and m.label.startswith("arrange: carrying") and (sc := score(m.states, T)) <= now - EXACT_GAIN \
+                    and (best is None or sc < best[0]):
+                best = (sc, m)
+    return None if best is None else best[1]
 
 
 def step(p, T, tried) -> Move | None:
@@ -371,7 +411,7 @@ def step(p, T, tried) -> Move | None:
         if _covered(S, n, T) or n in P.PLAY_CARRY:
             continue
         s, (d, _) = _on(S, n), _off(S, n, T)
-        if s is None or d <= P.ARRANGE_TOL_MM:
+        if s is None or d <= tol_mm(S, n, T):
             continue
         to = np.asarray(T[n]["xy"], float) - np.asarray(s.xy, float)
         u, mm = to / np.linalg.norm(to), min(d, P.ARRANGE_MOVE_MM)
@@ -385,7 +425,7 @@ def _blockers(p, S, T, n) -> list:
     """The rigid objects named in why `n`'s push towards its place, its clamp spots and (a cube) its grasp spots are
     refused; cubes first."""
     s, (d, _) = _on(S, n), _off(S, n, T)
-    if s is None or d <= P.ARRANGE_TOL_MM:
+    if s is None or d <= tol_mm(S, n, T):
         return []
     to = np.asarray(T[n]["xy"], float) - np.asarray(s.xy, float)
     spots = p._grasp_spots(n, s, lift=False) + (p._grasp_spots(n, s, lift=True) if n in P.PLAY_CARRY else [])

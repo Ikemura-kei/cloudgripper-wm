@@ -536,6 +536,32 @@ def test_random_primitive(prim):
     assert not any(k == "push" and a[0] == "slot" and a[1][0] < -0.3 for k, a in (prim.random_primitive(rng) for _ in range(60)))
 
 
+def test_slide_let_go_blocked_goes_back(prim):
+    """2026-12-12 (demos_3 roomy rearrange ep 30): the let-go after a slide was blocked, the arm went up with the slot
+    clamped and dropped it onto its side. Now the object is carried back to where it was clamped and let go there,
+    and the arm never rises while it is clamped."""
+    x1, u = cf.GLASS[2], prim.env.unwrapped
+    prim.scene.update(pan=_pan(x1 - (15 - 3.4) * cf.MM, 0.5))
+    prim.goto("test: start", x=0.4)
+    goto, poses = prim.goto, []
+    def blocked_once(label, **kw):  # the first let-go after the slide is refused, as by the filter; then all recorded
+        if label == "slide pan: let go" and not poses:
+            poses.append(u._target_pos.copy())
+            return False
+        ok = goto(label, **kw)
+        if poses:
+            poses.append((label, u._target_pos.copy()))
+        return ok
+    prim.goto = blocked_once
+    assert not prim.slide("pan", (-1, 0), 20)
+    labels = [l for l, _ in poses[1:]]
+    assert labels == ["slide pan: back", "slide pan: let go there", "slide pan: up"]
+    back, there, up = (p for _, p in poses[1:])
+    clamp = poses[0][:2] - np.array([-20 * cf.MM, 0])  # where the slide started
+    assert np.allclose(back[:2], clamp) and back[2] == there[2] < 0.5 and np.isclose(there[4], prim.open)
+    assert up[2] == 1.0 and prim.env.held == []
+
+
 def test_slide_and_the_pan_at_the_frame(prim):
     """slide: clamp at the bottom, move along the glass, let go, up. The reset slides a pan it can neither carry nor
     push (prim_27: the round part did not lift) out from the frame first."""
@@ -595,10 +621,14 @@ def test_free_the_pan(prim):
                       slot=_obj(disc[0] + 15 * cf.MM, disc[1] + 23 * cf.MM, 15, 16, 25.5),
                       cube_blue=_obj(disc[0] - 2 * cf.MM, disc[1] + 19 * cf.MM, 15, 15))
     _follow(prim)
+    # the slot 2 mm beside the blue cube: the one push that made room took the cube 7 mm into the slot, which tips it
+    # over (2026-12-15): refused, nothing moves; 10 mm farther the cube is carried aside first
+    assert not prim.slide("pan", (0, 1), 12) and not prim.log
+    prim.scene["slot"] = _obj(disc[0] + 25 * cf.MM, disc[1] + 23 * cf.MM, 15, 16, 25.5)
     assert prim.slide("pan", (0, 1), 12)
     labels = [l for l, _ in prim.log]
-    pushed = [i for i, l in enumerate(labels) if l.endswith(": push") and not l.startswith("push pan")]
-    assert pushed and pushed[0] < labels.index("grasp pan: close") < labels.index("slide pan: slide"), labels
+    moved = [i for i, l in enumerate(labels) if (l.endswith(": push") and not l.startswith("push pan")) or l.startswith("grasp cube_blue")]
+    assert moved and moved[0] < labels.index("grasp pan: close") < labels.index("slide pan: slide"), labels
     prim.scene.clear(); prim.scene.update(pan=_pan(*(disc + (3.4 * cf.MM, 0)), ang=-0.19))  # alone, by the frame again
     first = next(sp for sp in prim._grasp_spots("pan", prim.scene["pan"], lift=False) if prim._lower(*sp).allowed)
     assert prim.closed < first[2] < prim.open  # the handle, opened less than usual
@@ -718,7 +748,7 @@ def test_play_draws_the_new_primitives(prim):
     prim.scene.update(cube_blue=_obj(0.3, 0.42, 10, 10), slot=_obj(0.6, 0.35, 15, 16, 25.5), pan=_pan(0.45, 0.62),
                       rope=_rope((0.15, 0.2), 0.0, length_mm=70))
     assert prim.goto("test: a step", x=0.4)  # the fixture wants at least one step sent
-    kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
+    kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(240)))  # 80 tied 7 to 7
     assert kinds["cube_onto_pan"] and kinds["rope_onto_slot"] and not kinds["cube_off_pan"], kinds
     assert kinds["rope_off_slot"] < kinds["rope_onto_slot"], kinds  # near the slot, not over it: PLAY_UNSURE
     disc = _pan_handle(prim.scene["pan"].footprint_xy)[0]
@@ -739,7 +769,7 @@ def test_play_draws_the_new_primitives(prim):
     prim.failed = set()
     prim.scene["cube_blue"] = SimpleNamespace(status="stacked", on="slot", height_mm=10, footprint_xy=None, inferred_xy=(0.6, 0.35), in_notch=True)
     prim.scene["rope"] = _rope((0.15, 0.2), 0.0, length_mm=70)
-    kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(80)))
+    kinds = collections.Counter(p[0] for p in (prim.random_primitive(rng) for _ in range(240)))  # rope_off_slot is rare here
     assert kinds["rope_off_slot"] and not kinds["rope_onto_slot"], kinds
 
 
@@ -997,6 +1027,26 @@ def test_arrange_turns_the_slot():
     assert not any(a.startswith("slot") for a in after), (after, moves)
 
 
+def test_arrange_leaves_a_scene_in_range():
+    """Every object within ARRANGE_TOL_MM at the first look: no move, even with the cubes nearer each other than in the
+    layout (the crowding rule) and off by more than the polish would accept (Kei, 2026-12-14)."""
+    import importlib.util
+    from pathlib import Path
+    from cloudgripper_wm.perception.scene_tracker import load_states
+    here = Path(__file__).parent / "data/arrange"
+    spec = importlib.util.spec_from_file_location("reset_replay", here.parents[1].parent / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    goal = load_states(here / "target_spread.npz")
+    start = rr.load_scene(here / "target_spread.npz")
+    a, b = np.asarray(start["cube_white"].xy, float), np.asarray(start["cube_blue"].xy, float)
+    toward = (b - a) / np.linalg.norm(b - a) * 8 * cf.MM  # each cube 8 mm towards the other
+    for n, d in (("cube_white", toward), ("cube_blue", -toward)):
+        start[n].footprint_xy, start[n].xy = np.asarray(start[n].footprint_xy) + d, np.asarray(start[n].xy) + d
+    _, after, moves = rr.replay(start, say=False, target=goal)
+    assert after == [] and not [m for m in moves if m.startswith(("push", "slide", "grasp", "turn", "carry"))], (after, moves)
+
+
 def test_arrange_carries_the_slot():
     """arrange carries the slot to its place, turned on the way (Kei, 2026-12-11): 40 mm off and 50 deg turned, one
     carry by the wall that can open at the place (the other's tip comes down by the frame); the mock moves the held
@@ -1024,7 +1074,8 @@ def test_arrange_carries_the_slot():
 def test_arrange_grasps_the_slot_by_its_end():
     """arrange_robot_9 (2026-12-11), the last scene: the slot between the pan and the rope, both grasps across its width
     blocked, so the trial ended with it 49 mm off. Grasped by an end wall (one tip in the notch) it is carried to its
-    place, turned on the way."""
+    place, turned on the way. With ROOM_FRAC (2026-12-14) the pan beside it is grown in the plan, so the arrange first
+    slides the pan aside (grasp pan, slide pan, grasp slot, place, ...)."""
     import importlib.util
     from pathlib import Path
     from cloudgripper_wm.perception.scene_tracker import load_states
@@ -1037,4 +1088,93 @@ def test_arrange_grasps_the_slot_by_its_end():
         o.mask_top = o.top_ref_mask = None  # as arrange_video: the mock does not move masks (the lift check)
     goal = load_states(here.parents[2] / "cloudgripper_wm/task_layouts/robot20_bank_a/start_layout.npz")
     _, after, moves = rr.replay(start, say=False, target=goal)
-    assert moves[:2] == ["grasp slot", "place"] and not any(a.startswith("slot") for a in after), (moves, after)
+    i = moves.index("grasp slot")
+    assert moves[i + 1] == "place" and not any(a.startswith("slot") for a in after), (moves, after)
+
+
+def test_grasp_descent_takes_the_object_as_planned(prim):
+    """The spot is checked on the outline seen before the gripper is over it; under the gripper the outline swells
+    (demos_3 roomy rearrange ep 59, 61: 2.3 mm clear when planned, 1.8 mm on the way down): the descent goes on."""
+    prim.scene.update(cube_blue=_obj(0.3, 0.3, 10, 10))
+    log = prim.on_step
+
+    def swell(label, blocked):
+        log(label, blocked)
+        if label == "grasp cube_blue: over it":
+            prim.scene["cube_blue"] = _obj(0.3, 0.3, 19, 10)  # 4.5 mm more each side: under the open tips
+    prim.on_step = swell
+    assert prim.grasp("cube_blue") and prim.env.soft == ()
+    assert not any(b for l, b in prim.log if l == "grasp cube_blue: down")
+
+
+def test_roomier_grows_neighbours_not_target():
+    """Grasp planning grows every other rigid outline by ROOM_FRAC about its centre (Kei, 2026-12-14); the object
+    under the tips' midpoint (the smallest holding it), the rope and the input stay as they are."""
+    import types
+    from cloudgripper_wm import primitives as P
+    sq = lambda c, h: np.array(c) + h * np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]])
+    S = lambda f: types.SimpleNamespace(footprint_xy=f)
+    st = {"cube_white": S(sq((0.5, 0.5), 0.03)), "cube_blue": S(sq((0.6, 0.5), 0.03)), "slot": S(sq((0.5, 0.5), 0.08)), "rope": S(sq((0.2, 0.2), 0.05))}
+    o = P._roomier(st, (0.5, 0.5))
+    assert np.allclose(o["cube_white"].footprint_xy, st["cube_white"].footprint_xy)
+    assert np.allclose(np.ptp(o["cube_blue"].footprint_xy, 0), 0.06 * (1 + P.ROOM_FRAC))
+    assert np.allclose(o["slot"].footprint_xy.mean(0), (0.5, 0.5)) and o["rope"] is st["rope"]
+    assert st["cube_blue"].footprint_xy[0, 0] == 0.57
+
+
+def test_turn_followed_counts_misses():
+    """A clamped turn the object did not follow counts; TURN_MISSES in a row are a surprise; a followed one resets."""
+    from types import SimpleNamespace
+    from cloudgripper_wm import primitives as P
+    sq = np.array([[0, 0], [0.02, 0], [0.02, 0.01], [0, 0.01]], float)
+    rot = lambda fp, d: (fp - fp.mean(0)) @ np.array([[np.cos(np.radians(d)), -np.sin(np.radians(d))], [np.sin(np.radians(d)), np.cos(np.radians(d))]]).T + fp.mean(0)
+    now = {"fp": sq}
+    fake = SimpleNamespace(turn_misses=0, surprise=None, _on_glass=lambda n: SimpleNamespace(footprint_xy=now["fp"]))
+    now["fp"] = rot(sq, 40)
+    P.Primitives._turn_followed(fake, "pan", sq, 40.0)
+    assert fake.turn_misses == 0 and fake.surprise is None
+    now["fp"] = sq  # did not turn
+    P.Primitives._turn_followed(fake, "pan", sq, 40.0)
+    assert fake.turn_misses == 1 and fake.surprise is None
+    P.Primitives._turn_followed(fake, "pan", sq, -40.0)
+    assert fake.turn_misses == 2 and "did not follow" in fake.surprise
+
+
+def test_push_never_shoves_the_slot(prim):
+    """Kei, 2026-12-15: the slot tipped over many times (roomy arrange ep 20: pushed into the pan and the blue cube).
+    A push that would take the slot into another object, or another object into the slot, is not tried; away is fine."""
+    prim.scene.update(slot=_obj(0.35, 0.45, 25.5, 16, 15), pan=_obj(0.35 + 30 * cf.MM, 0.45, 20, 7))  # 7 mm apart
+    assert "shove slot into pan" in prim._push_why("slot", prim._push_plan("slot", (1, 0), 25))
+    assert prim._push_fits("slot", prim._push_plan("slot", (1, 0), 3))  # stops 4 mm short of it
+    assert prim._push_fits("slot", prim._push_plan("slot", (0, -1), 25))  # sideways, along the pan
+    assert prim._push_fits("pan", prim._push_plan("pan", (-1, 0), 25))  # the low pan meets its base: it slides
+    prim.scene["cube_blue"] = _obj(0.35, 0.45 + 30 * cf.MM, 15, 15)
+    assert "cube_blue into the slot" in prim._push_why("cube_blue", prim._push_plan("cube_blue", (0, -1), 25))
+    del prim.scene["cube_blue"]
+    n = len(prim.log)
+    assert not prim.push("slot", (1, 0), 25) and len(prim.log) == n  # nothing moves
+    assert prim.push("slot", (0, -1), 25)
+    # a clamped slide the same (2026-12-15 23:51: a slot slide rode the slot onto the pan's edge)
+    prim.scene.update(slot=_obj(0.35, 0.45, 25.5, 16, 15), pan=_obj(0.35 + 30 * cf.MM, 0.45, 20, 7))
+    assert "shove slot into pan" in prim._shoves_along("slot", np.array([1.0, 0.0]), 25)
+    assert not prim._shoves_along("slot", np.array([0.0, -1.0]), 25) and not prim._shoves_along("slot", np.array([-1.0, 0.0]), 25)
+    n = len(prim.log)
+    assert not prim.slide("slot", (1, 0), 25) and len(prim.log) == n  # nothing moves
+
+
+def test_tipped_slot_stops_everything(prim):
+    """Kei, 2026-12-15: upright, the slot's base is a solid rectangle from below; on its side it shows the U of its
+    notch. A tipped slot is a problem for a person: the reset and the arrange make no move."""
+    from cloudgripper_wm.primitives import TIPPED, slot_tipped
+    assert prim.goto("test: a step", x=0.4)  # the fixture wants at least one step sent
+    up, u = np.zeros((480, 640), bool), np.zeros((480, 640), bool)
+    up[200:260, 300:400] = True
+    u[200:260, 300:400] = True
+    u[200:240, 328:373] = False  # the notch, open on one side (fill 0.70; robot 0.72 to 0.75)
+    assert not slot_tipped(SimpleNamespace(mask_base=up)) and slot_tipped(SimpleNamespace(mask_base=u))
+    assert not slot_tipped(SimpleNamespace(mask_base=None))
+    prim.scene.update(slot=_obj(0.45, 0.45, 25.5, 16, 15), pan=_obj(0.3, 0.6, 20, 7))
+    prim.scene["slot"].mask_base = u
+    assert TIPPED in prim.scene_check()
+    n = len(prim.log)
+    assert TIPPED in prim.reset_objects() and not [l for l, _ in prim.log[n:] if not l.startswith("scene check")]

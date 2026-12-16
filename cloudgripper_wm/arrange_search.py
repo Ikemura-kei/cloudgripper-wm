@@ -115,15 +115,16 @@ def score(S: dict, T: dict) -> float:
                 c += ROPE_WEIGHT * (1 + min(d, ROPE_CAP_MM) / 60) + COVER_COST * sum(P._gap_mm(tfp, np.asarray(s.footprint_xy, float)) < 1.0 for m, s in on.items() if m != n)
             continue
         d, deg = ap._off(S, n, T)
+        tol = ap.tol_mm(S, n, T)
         edge = lambda fp: P.Primitives._edge_mm(None, n, SimpleNamespace(footprint_xy=fp))
-        if d > P.ARRANGE_TOL_MM or abs(deg) > P.ARRANGE_TURN_DEG:
+        if d > tol or abs(deg) > P.ARRANGE_TURN_DEG:
             c += FRAME_COST if edge(on[n].footprint_xy) < P.EDGE_MM <= edge(tfp) else 0.0
-            if d > P.ARRANGE_TOL_MM:
+            if d > tol:
                 fp = np.asarray(on[n].footprint_xy, float)
                 v = np.asarray(t["xy"], float) - np.asarray(on[n].xy, float)
                 c += PATH_COST * sum(min(P._gap_mm(fp + k * v, np.asarray(o.footprint_xy, float)) for k in (0.25, 0.5, 0.75)) < cf.CONTACT_MM
                                      for m, o in on.items() if m not in (n, "rope"))
-            c += (1 + min(d, 90) / 60 if d > P.ARRANGE_TOL_MM else 0.0) + (0.5 if abs(deg) > P.ARRANGE_TURN_DEG else 0.0)
+            c += (1 + min(d, 90) / 60 if d > tol else 0.0) + (0.5 if abs(deg) > P.ARRANGE_TURN_DEG else 0.0)
             c += COVER_COST * sum(P._gap_mm(tfp, np.asarray(s.footprint_xy, float)) < ap.COVER_MM for m, s in on.items() if m != n)
     return c
 

@@ -12,6 +12,23 @@ from cloudgripper_wm.envs.robot_pool import RobotPool
 from cloudgripper_wm.tasks import get_task
 from cloudgripper_wm.tasks.base import DEFAULT_HOME_POS, Task
 
+# Per-robot command calibration: (logical, sent) points, linearly interpolated. The code, the recordings (commanded
+# poses) and the models use the logical rotation (deg) and gripper value; only the robot gets the sent one.
+# robot20's rotation servo was replaced on 2026-12-15 (the old one's gearbox went stiff, 2026-12-14): the new one,
+# measured against healthy frames (rotation and grip commands only), turns the claw to the old 0, 90, 180 deg at 8, 92,
+# 176 (park pose) and opens a little wider at half (old 0.45 at 0.37); old 0.825 is 0.8 (self-check claw score at the
+# centre: 0.997; the park pose's finger edge said 0.6, misled by the cable). 1.0 stays 1.0 (not measured: both widest).
+CMD_CAL = {"robot20": dict(rot=((0, 8), (90, 92), (180, 176)), grip=((0.0, 0.0), (0.1, 0.1), (0.45, 0.37), (0.825, 0.8), (1.0, 1.0)))}
+
+
+def sent_command(robot: str, rot_norm: float, grip: float) -> tuple[int, float]:
+    """(rotation deg, gripper value) to send to `robot` for the logical rotation (0..1 of 180 deg) and gripper value."""
+    deg, cal = float(rot_norm) * 180, CMD_CAL.get(robot)
+    if cal:
+        deg = np.interp(deg, *zip(*cal["rot"]))
+        grip = np.interp(grip, *zip(*cal["grip"]))
+    return int(round(deg)), round(float(grip), 3)
+
 
 class CloudGripperEnv(gym.Env):
     """Single-robot CloudGripper Gymnasium environment.
@@ -226,19 +243,21 @@ class CloudGripperEnv(gym.Env):
                 move_z(float(z))
                 self._last_sent_pos[2] = z
                 time.sleep(self.command_gap)
+            rot_deg, grip_sent = sent_command(self._robot_name, rot_norm, grip)  # CMD_CAL
             if d[3] >= 0.01:
-                rotate(int(float(rot_norm) * 180))
+                rotate(rot_deg)
                 self._last_sent_pos[3] = rot_norm
                 # print("rot_norm", rot_norm)
                 time.sleep(self.command_gap)
             if d[4] >= 0.01:
-                move_gripper(float(grip))
+                move_gripper(grip_sent)
                 self._last_sent_pos[4] = grip
                 # print("Grip", grip)
                 time.sleep(self.command_gap)
         else:
             step_action = self.robot.step_action_ws if self.use_ws else self.robot.step_action
-            step_action([float(x), float(y), float(z), float(rot_norm) * 180, float(grip)])
+            rot_deg, grip_sent = sent_command(self._robot_name, rot_norm, grip)  # CMD_CAL
+            step_action([float(x), float(y), float(z), rot_deg, grip_sent])
             self._last_sent_pos[:] = self._target_pos
 
         # print(f"Action sent ({'dof_wise' if self.dof_wise else 'step_action'}) in {time.time() - start_time:.3f} seconds")

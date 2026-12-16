@@ -1,0 +1,74 @@
+{
+ "source": "Kei, 2026-12-14: the unseen layout's goal bank (bank_a, picked for room: smallest gap 11.5 mm vs bank_c's 9.5; arranged on the robot 2026-12-11). reach: 12 goal poses drawn (seed 20261214) in the roomy eval box (15 mm inside the glass), each at least 0.12 (17 mm) from the others and the park; recorded like the demos (collect_play --kind task), never exported for training. rearrange (2026-12-14, chosen on the mock as roomy's: the white cube onto the pan, the blue cube carried to a spot, the slot slid; order fixed): of the 5 spots where the blue cube can be let down once the white one is on the pan (the rope covers much of the glass), the nearest with the widest gap (13 mm, 29 mm carry); the slot slid 20 mm toward -y (31 mm room); 20 of 32 spot x slide combinations reached the goal on the mock, this one included.",
+ "layout": "start_layout.npz",
+ "reach": {
+  "poses": [
+   [
+    0.492,
+    0.683
+   ],
+   [
+    0.417,
+    0.27
+   ],
+   [
+    0.482,
+    0.411
+   ],
+   [
+    0.577,
+    0.316
+   ],
+   [
+    0.183,
+    0.537
+   ],
+   [
+    0.232,
+    0.307
+   ],
+   [
+    0.339,
+    0.412
+   ],
+   [
+    0.694,
+    0.655
+   ],
+   [
+    0.719,
+    0.184
+   ],
+   [
+    0.692,
+    0.5
+   ],
+   [
+    0.32,
+    0.615
+   ],
+   [
+    0.576,
+    0.546
+   ]
+  ]
+ },
+ "rearrange": {
+  "blue_spot": [
+   0.453,
+   0.522
+  ],
+  "slot_slide": {
+   "direction": [
+    0.0,
+    -1.0
+   ],
+   "mm": 20
+  },
+  "order": [
+   0,
+   1,
+   2
+  ]
+ }
+}

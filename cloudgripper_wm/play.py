@@ -125,23 +125,33 @@ def collect(prim, rec: Recorder, out, episodes: int, rng, check=None, check_ever
             f.write(json.dumps(dict(t=time.time(), event=event, **kw), default=_json) + "\n")
         print(f"[play] {event} {kw}", flush=True)
 
+    not_run = [""]  # why the self-check was not run (a tipped slot): the stop says so ("self-check" in it stops run_bank)
+
     def stop(reason: str) -> str:
+        reason = not_run[0] or reason
         prim.goto("stop: up", z=1.0)
         prim.goto("stop: open", grip=prim.open)
         log("stop", reason=reason)
         return reason
 
-    def self_checked(tag: str) -> bool:
+    def self_checked(tag: str, blocked_ok: bool = False) -> bool | None:
+        """True: passed; False: failed twice, or not run on a tipped slot (`not_run`); None (only with blocked_ok):
+        blocked by the scene twice, no robot fault."""
         n = len(list((out / "self_checks").glob("*_a"))) if (out / "self_checks").exists() else 0
         # parked, look again first (play_4 episode 60, 2026-12-03: the white cube, lost from below under a slot push,
         # stayed "stacked on the slot", 26 mm tall, and the filter blocked the self-check's first move twice)
-        prim.scene_check()
+        tipped = [p for p in prim.scene_check() if "tipped over" in p]
+        if tipped:  # the check goes down to 0.7 at the centre: a slot on its end is 25 mm tall, the filter takes it as 16
+            not_run[0] = f"self-check not run: {tipped[0]}"
+            log("self_check", tag=tag, status="not run", report=tipped)
+            return False
         for attempt in "ab":
             status, lines = check(prim, out=out / "self_checks" / f"{n:03d}_{attempt}")  # by name: the 2nd parameter is the reference
             log("self_check", tag=tag, attempt=attempt, status=status, report=lines)
             if status == "pass":
+                prim.turn_misses = 0  # the rotation follows: turns may be judged afresh (Primitives.TURN_MISSES)
                 return True
-        return False
+        return None if blocked_ok and status == "blocked" else False
 
     def save_scene(name: str) -> None:  # the tracker's states, for replaying the reset offline (reset_replay.py)
         from cloudgripper_wm.perception.scene_tracker import save_states  # here: that module loads torch
@@ -215,28 +225,46 @@ def _collect_task(prim, rec, task, demos: int, ep: int, check_every: int, log, s
     """kind "task" of `collect`: per demo an arrange episode, then the task episode. Stops for a person when the
     arrange leaves a rigid object out of place (the rope roughly placed is fine)."""
     import copy
-    due, done, missed = "start", 0, 0
+    due, done, missed, after_arrange = "start", 0, 0, False
     while done < demos:
         if missed >= 3:  # a task that keeps failing needs a look, not more tries
             return stop(f"task {task['name']}: goal not reached 3 times in a row")
-        if due:
-            if not self_checked(due):
+        if due and not after_arrange:
+            r = self_checked(due, blocked_ok=True)
+            if r is None:  # the scene in the way of the check's poses, not the robot: checked once the arrange has
+                # put the layout back (demos_3, 2026-12-13: the last blue_onto_pan demo left the blue cube on the pan,
+                # taller than the tips at the top height, and the next run's start check stopped it)
+                after_arrange = True
+            elif not r:
                 return stop(f"self-check failed twice ({due})")
-            due = None
+            else:
+                due = None
         for _ in range(ARRANGE_TRIES):  # a fresh arrange when one stops short (demos_1, 2026-12-11: twice one object
             # from the layout, then the search's no-gain stop); each its own episode
             prim.failed = set()
             rec.start(ep)
             log("episode", episode=ep, kind="arrange", task=task["name"])
             left = prim.arrange(task["layout"])  # ends where its last move left the arm (it looks from the raised arm)
-            log("episode_end", episode=ep, steps=rec.end(), kind="arrange", left=left)
+            prim.arrange_polish = False
+            log("episode_end", episode=ep, steps=rec.end(), kind="arrange", left=left, surprise=prim.surprise)
             ep += 1
+            if prim.surprise:  # e.g. turned objects that did not follow (Primitives.TURN_MISSES): the self-check before
+                # anything else moves (2026-12-14: a broken rotation went on for 20 minutes of turns)
+                due, prim.surprise = f"surprise: {prim.surprise}", None
+                if not self_checked(due):
+                    return stop(f"self-check failed twice ({due})")
+                due = None
+                continue  # a fresh arrange
             hard = [p for p in left if not p.startswith("rope")]
             if not hard:
                 break
         if hard:
             save_scene(f"ep_{ep - 1:05d}_arrange_left")
             return stop("arrange left: " + "; ".join(hard))
+        if after_arrange:
+            if not self_checked(due):
+                return stop(f"self-check failed twice ({due}, after the arrange)")
+            due, after_arrange = None, False
         prim.scene_check()  # every demo starts parked (Kei, 2026-12-11; demos_3: reach started where the last one ended)
         start = {n: copy.copy(s) for n, s in prim.env.states.items()}
         if task["reached"](start, start):  # the goal already met at the start: no demo (demos_1 rope_end_to_spot
@@ -257,8 +285,9 @@ def _collect_task(prim, rec, task, demos: int, ep: int, check_every: int, log, s
         log("episode_end", episode=ep, steps=steps, kind="task", task=task["name"], ok=ok, reached=reached, surprise=prim.surprise)
         ep += 1
         done, missed = done + reached, 0 if reached else missed + 1
+        prim.arrange_polish = not reached  # a missed task: the arrange back polishes (Primitives.arrange)
         if prim.surprise:
-            due = f"surprise: {prim.surprise}"
+            due, prim.surprise = f"surprise: {prim.surprise}", None
         elif (done and done % check_every == 0) and reached:
             due = f"every {check_every} demos"
     return "done"

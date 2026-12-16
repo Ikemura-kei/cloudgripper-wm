@@ -221,3 +221,51 @@ def test_task_demos(tmp_path, layout, name):
         env.close()
         for k, val in keep.items():
             setattr(cf, k, val)
+
+
+def test_task_self_check_blocked_by_scene(tmp_path):
+    """demos_3, 2026-12-13: a start self-check blocked by the scene (a cube on the pan under its poses) is run again
+    after the arrange; a real failure still stops the run."""
+    from cloudgripper_wm import seen_tasks
+    here = Path(__file__).parents[1]
+    spec = importlib.util.spec_from_file_location("reset_replay", here / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    keep = {k: getattr(cf, k) for k in list(cf.CELL20) + ["_FRAME"]}
+    task = seen_tasks.load(here / "cloudgripper_wm/task_layouts/robot20_roomy/tasks.json", "reach")
+    scene = rr.load_scene(here / "cloudgripper_wm/task_layouts/robot20_roomy/start_layout.npz")
+    for o in scene.values():
+        o.mask_top = o.top_ref_mask = None
+    tracker = SimpleNamespace(start=lambda b, t: scene, step=lambda b, t: scene, refresh=lambda b, t: scene)
+    RobotPool.configure(["robot20"])
+    env = FilteredCloudGripperWrapper(CloudGripperEnv(use_mock=True, dwell_time=0, reset_dwell_time=0, max_delta=PLAY_MAX_DELTA), tracker=tracker)
+    try:
+        env.reset()
+        for k, (answers, want) in enumerate([(["blocked", "blocked", "pass"], "done"), (["blocked", "blocked", "fail", "fail"], "self-check failed twice")]):
+            out = tmp_path / str(k)
+            rec = Recorder(env, out)
+            prim = Primitives(env, on_step=rec.step)
+            rr.follow(prim, scene)
+            seen = []
+            def check(p, ref=None, out=None, answers=answers):
+                Path(out).mkdir(parents=True, exist_ok=True)
+                seen.append(len(list((Path(out).parents[1] / "episodes").glob("ep_*"))))  # episodes recorded so far
+                return answers[len(seen) - 1], ["x"]
+            assert collect(prim, rec, out, 1, np.random.default_rng(0), check=check, kind="task", task=task).startswith(want)
+            assert seen[:2] == [0, 0] and seen[2] == 1  # the third check after the arrange episode
+    finally:
+        env.close()
+        for k, val in keep.items():
+            setattr(cf, k, val)
+
+
+def test_rearrange_order():
+    """Kei, 2026-12-12: a rearrange spec's "order" fixes the primitives' order (random orders missed on the robot)."""
+    from cloudgripper_wm import seen_tasks
+    calls = []
+    prim = SimpleNamespace(rng=np.random.default_rng(0),
+                           cube_onto_pan=lambda n: calls.append(0) or True,
+                           pick_place=lambda n, xy: calls.append(1) or True,
+                           slide=lambda n, d, mm: calls.append(2) or True)
+    a = {"blue_spot": [0.6, 0.4], "slot_slide": {"direction": [1, 0], "mm": 20}, "order": [2, 0, 1]}
+    assert seen_tasks._run(prim, "rearrange", a, {}, {}) and calls == [2, 0, 1]

@@ -53,7 +53,8 @@ EDGE_SHIFT_MM = 2.0        # grasping a cube that lies against the frame: the ti
 GRIP_LEVELS = (0.1, 0.45, 0.6, 0.825, 1.0)  # the only gripper commands (Kei, 2026-12-03): closed, rope grasp,
                            # rope fallback and pan handle, open, wide clamp; the training data stores the level index
 WIDE_OPEN = 1.0            # widest gripper command: 29.7 mm between tip centres, 24.7 mm between the tips (2026-11-27);
-                           # only for the pan's 20 mm round part, the cell's range stays at 0.825 for everything else
+                           # for the pan's 20 mm round part, and the slot across its width after SLOT_WALL_OPEN (Kei, 2026-12-14);
+                           # the cell's range stays at 0.825 for everything else
 PAN_HANDLE_MM = (15.5, 13.0, 11.0, 17.0)  # centre of the pan's round part to where the handle is held, tried in this order; Pan.stl: handle from 10 to 21 mm out
 PAN_OFFSET_MM = (1.5, 3.0)  # round-part clamp off its centre (Kei, 2026-11-30, assets/pan_grasp.png): the chord
                    # between the tips is shorter than the 20 mm diameter, so the wide-open tips fit where a centred clamp
@@ -66,8 +67,13 @@ PAN_HANDLE_OPEN = (0.6,)  # ... with the usual opening first, then this (21.8 mm
 ROOM_PUSH_MM = 25.0  # making room: how far an object in the way is pushed (also half that) or the rope dragged
 ARRANGE_ACTIONS = 30  # arrange: actions, each followed by a look, before what is left is reported (20 until 2026-12-10: a stiff
 # rope turned 60 deg takes ~5 drags)
+ARRANGE_EXACT = True  # arrange: a carry right onto an object's place, when the filter allows it now, before the search (arrange_plan.exact_move)
 ARRANGE_SEARCH = True  # arrange: each move chosen by rollouts in the mock (arrange_search), not the rule alone
 ARRANGE_TOL_MM = 15.0  # arrange: an object this near its place (centre) counts as placed (the rope: 3x)
+ARRANGE_GAP_SLACK_MM = 5.0  # arrange: a rigid object more than this nearer a rigid neighbour than in the layout ...
+ARRANGE_CROWD_TOL_MM = 5.0  # ... counts as placed only this near its place (`arrange_plan.tol_mm`; 2026-12-13, demos_3
+# roomy: the pan 12-15 mm off toward the slot, 1.6-3.1 mm from it instead of the layout's 16.7, each inside
+# ARRANGE_TOL_MM: the slot's clamp had no room, 3 rearrange demos missed in a row)
 ARRANGE_MOVE_MM = 60.0  # arrange: the longest single move toward the place; the closed loop does the rest
 ARRANGE_ORDER = ("pan", "slot", "rope", "cube_blue", "cube_white")  # big first: a cube placed early is not pushed by them
 ARRANGE_TURN_DEG = 15.0  # arrange: the slot and the pan also turned to within this of their place's angle (Kei, 2026-12-08:
@@ -84,6 +90,13 @@ ROPE_DEG_MM = 1.0  # rope_off_mm: a degree of turn counts as this many mm
 ROPE_ELONG = 1.5  # rope_off_mm: the turn is judged only when both outlines are this elongated (long over short spread)
 TURN_STEP = 0.08  # turn: rotation command per step while clamped (~15 deg), the tips' midpoint held where it is
 TURN_CLEAR_MM = 3.0  # turn: the turned outline stays this far from every other object's (and EDGE_MM from the frame)
+# Clamped turns load the rotation servo (robot20's broke on 2026-12-14 in bank_a rearrange pan turns, one turned back
+# while clamped after a blocked let-go; Kei, 2026-12-15: the robot must not break again, the collision filter stays as
+# it is). The servo's current reading cannot tell (flat in stalls), so the cameras do:
+TURN_FOLLOW_MIN_DEG = 15.0  # turn: only turns of the object this large are judged for following
+TURN_FOLLOW_SHARE = 0.5  # turn: the object turned less than this share of the planned turn did not follow
+TURN_MISSES = 2  # turn: this many in a row that did not follow are a surprise (rotation fault?): arrange stops, self-check
+ARRANGE_TURNS = 6  # arrange: clamped turns at most per arrange (Kei's go 2026-12-15; bank_a ep 2 planned 4 in a row)
 TURN_OVER = {"slot": (1.08, 5.7), "pan": (0.99, 5.4)}  # turn: the clamped object turns a * the gripper's turn + b deg
 # its way (robot20, 2026-12-11: 27 slot and 15 pan turns of demos_1 and the arrange trials; median error 3.1 / 1.2 deg,
 # 9.7 / 5.3 taken as turning with the tips; scratchpad turn_outcomes2.py)
@@ -105,6 +118,10 @@ RESET_PUSH_MM = 30.0  # reset: the longer of the two push lengths tried (prim_31
                       # off it, was the one move that fit the pan 6.5 mm from the frame; it ends 12 mm from it)
 UNBLOCK_MARGIN_MM = 1.0  # making room: a moved object counts as out of the tips' way this far beyond the filter's margin
                          # (tracked outlines are about 1 mm large); the filter has the last word when the move is tried
+ROOM_FRAC = 0.12  # a grasp's (clamp's, turn's, slide's) descent is planned with every other rigid object's outline this
+                  # much larger about its centre (Kei, 2026-12-14: 10-15%): 2026-12-14 04:2x an open tip planned against the
+                  # blue cube caught it and the slide dragged it onto the frame; 10:45 a slot turn's tip landed on the
+                  # slot's edge and flipped it (execution is a few mm off: pushes 1-5 mm, end grasps up to 14 mm)
 UNBLOCK_TRIES = 10  # making room: candidate moves asked of the filter, best predicted first
 ROPE_STEP_MM = 8.0  # rope grasp: points tried every this far along the whole rope (`_rope_path`)
 ROPE_OPEN = 0.45  # rope grasp: the gripper opens this far only (17.9 mm between tip centres, ~13 mm between the tips for an
@@ -155,6 +172,9 @@ NOTCH_PUSH_TRIES = 2       # pushes while the cube is still seen in the notch af
 NOTCH_PUSH_GAP_MM = 4.0    # ... and it comes down this far from the slot's side (2 mm was refused in prim_17: the tracked
                            # outline is about 1 mm larger than the slot, and the filter adds LOWER_MM)
 SLOT_WALL_MM = 9.75        # centre of either 6 mm wall from the slot's centre, along its length (where it is grasped)
+SLOT_WALL_OPEN = 0.9        # slot across its width, after the usual opening (Kei, 2026-12-14: mid-open, not the widest):
+                           # 28.7 mm between tip centres, ~1.9 mm clear of the ~20 mm tracked outline; a clamp opening
+                           # only, not in GRIP_LEVELS (play and coverage draw from those)
 SLOT_END_OPEN = 0.6        # the end grasp (Kei, 2026-12-11): tips along the slot's length centred on a wall, one in the
 # notch (Slot.stl: 3.1 mm from the far wall, 5.4 from the gripped one), one 5.4 mm past the end; 21.8 mm between tip centres
 SLOT_END_TIP_MM = 7.5      # ... the tips stop this high: the notch's floor is 5 mm up (cf.SLOT_FLOOR_MM + CLEAR_MM + 0.5)
@@ -174,6 +194,8 @@ CUBE_MM = 10.0  # a cube's side
 PAN_DROP_MM = 3.0  # a cube is let go with the tips this far above the pan's top (as SLOT_DROP_MM)
 PAN_PUSH_TIP_MM = 10.0  # pushing a cube off the pan: tips this far up, 3 mm above the 7 mm pan, below the cube's top (17)
 OFF_PAN_MM = 3.0  # ... until the cube's near face is this far past the pan's outline
+OFF_PAN_GAP_MM = 2.0  # ... and lands this far from every other object (was 5: bank_a rearrange, 2026-12-15, the white cube
+# on a crowded pan by the frame had no push; towards the centre it lands 3.3 mm from the blue cube. A guess anyway: the cube slides)
 ROPE_REACH_MM = 40.0  # play offers rope_off_slot while the rope comes this close to the slot (outline to outline; the glass is 112 mm across)
 ROPE_LAND_MM = 2.0  # rope carry (`rope_carry`): the rope put down at least this far from every other object
 ROPE_SHARE = 0.8  # a dragged or carried rope's grasp point moves this share of the gripper's travel (robot20, 2026-12-10:
@@ -206,6 +228,11 @@ PLAY_PUSH_MM, PLAY_DRAG_MM = (10.0, 40.0), (10.0, 30.0)  # play: push and rope-d
 # fraction of the env's, drawn per move; each step's moving axes are scaled by 1 +- STEP_NOISE (the last step lands on
 # the target); moves at the top height on different axes are merged into one with probability MERGE_P.
 STEP_SCALE, STEP_NOISE, MERGE_P = (0.3, 1.0), 0.2, 0.5
+SLOT_SHOVE_MM = 2.0  # a push never takes the slot this near another rigid object, nor another object this near the
+# slot (Kei, 2026-12-15: the slot tipped over many times; roomy arrange ep 20: pushed 31 mm into the pan and the blue cube,
+# it climbed onto them and fell on its side). The filter allows pushing a chain of free objects; the 16 mm slot on its
+# 15 mm base is the one that tips
+SLOT_SHOVE_LOW_MM = 10.0  # ... an object lower than this (the 7 mm pan) pushes the slot at its base and may (it slides)
 PUSH_CLEAR_MM = 5.0  # a push comes down at least this far from every object but the one it pushes. The filter's own
                      # margin (LOWER_MM, 1.5 mm, small so that open tips go down around a cube) let the closed tips onto
                      # the white cube's corner behind the pan (play_1, 2026-11-27). First guess
@@ -296,9 +323,9 @@ def rope_fit(now_xy, target_xy) -> tuple:
                             best = (v, (at[0] + dt, at[1] + dx, at[2] + dy))
             return best
         _, at = search(range(-12, 13, 4), np.arange(-20, 21, 5), (0, 0, 0))
-        _FIT[key] = search((-2, 0, 2), np.arange(-2.5, 2.6, 1.25), at) if at is not None else (0.0, (0, 0, 0))
-        if len(_FIT) > 5000:
+        if len(_FIT) > 5000:  # cleared before the new entry (bank_a, 2026-12-14: cleared after it, the lookup below crashed a session)
             _FIT.clear()
+        _FIT[key] = search((-2, 0, 2), np.arange(-2.5, 2.6, 1.25), at) if at is not None else (0.0, (0, 0, 0))
     v, (dt, dx, dy) = _FIT[key]
     goal = c1 + np.array([dx, dy]) * cf.MM
     return v, float(np.linalg.norm(goal - c0)) / cf.MM, float(base + dt), goal
@@ -392,6 +419,25 @@ def _blockers(reason: str, name: str) -> set | None:
 def _twisted(rot: float, twist: float) -> float:
     """The rotation command after turning by `twist`, the other way if that leaves the range."""
     return rot + twist if 0.0 <= rot + twist <= 1.0 else rot - twist
+
+
+def _roomier(states: dict, c) -> dict:
+    """The states with each rigid object's outline ROOM_FRAC larger about its centre, for planning a grasp's descent
+    at midpoint c; not the object grasped (its outline holds c, else the nearest): the open tips leave the pan's round
+    part 2.3 mm (WIDE_OPEN), so grown it never fits (mock bench room12, 2026-12-14: two pan turns failed)."""
+    c = np.asarray(c, float)
+    rigid = {n: np.asarray(s.footprint_xy, float) for n, s in states.items() if n != "rope" and getattr(s, "footprint_xy", None) is not None}
+    inside = [n for n, f in rigid.items() if cv2.pointPolygonTest(f.astype(np.float32), (float(c[0]), float(c[1])), False) >= 0]
+    target = min(inside, key=lambda n: cv2.contourArea(rigid[n].astype(np.float32))) if inside else min(rigid, key=lambda n: np.linalg.norm(rigid[n].mean(0) - c), default=None)
+    out = dict(states)
+    for n, s in states.items():
+        f = getattr(s, "footprint_xy", None)
+        if n != "rope" and n != target and f is not None and ROOM_FRAC:
+            f = np.asarray(f, float)
+            c = f.mean(0)
+            out[n] = copy.copy(s)
+            out[n].footprint_xy = c + (f - c) * (1 + ROOM_FRAC)
+    return out
 
 
 def _grown(footprint_xy, mm: float) -> np.ndarray:
@@ -495,13 +541,35 @@ def _pan_handle(footprint_xy) -> tuple[np.ndarray, np.ndarray]:
     return (disc + lo) / 4 * cf.MM, (u / n if n > 2 else None)  # under half a millimetre: no handle seen (mask cut short)
 
 
+SLOT_TIPPED_FILL = 0.80  # the slot's base mask fills less of its smallest rectangle than this: tipped over (Kei,
+# 2026-12-15: upright, its solid base is a rectangle from below; on its side, the U of its notch). Bank episodes
+# 2026-12-14/15: upright 0.83 to 0.98 (196 episodes, first and last look), tipped 0.72 to 0.75 (bank_a rearrange ep 14-16, roomy reach ep 20)
+
+
+def slot_tipped(s) -> bool:
+    """Is the slot (tracker state `s`) tipped over, from its base-camera mask (`SLOT_TIPPED_FILL`)? False when unseen."""
+    m = getattr(s, "mask_base", None)
+    if m is None or not m.any():
+        return False
+    c = max(cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)
+    w, h = cv2.minAreaRect(c)[1]
+    return float(m.sum()) / max(w * h, 1.0) < SLOT_TIPPED_FILL
+
+
+TIPPED = "slot: tipped over (from below its outline is not a solid rectangle): a person, nothing moved"
+
+
 class Primitives:
     def __init__(self, env, on_step: Callable[[str, bool], None] | None = None) -> None:
         """`env`: a FilteredCloudGripperWrapper after reset. `on_step(label, blocked)`: called after every move."""
+        self.arrange_polish = False  # the next arrange polishes even a scene in range at its first look
         self.env, self.u, self.on_step = env, env.unwrapped, on_step
         self.open, self.closed = self.u._gripper_range[1], self.u._gripper_range[0]
         self.surprise: str | None = None  # set when the cameras contradict the plan (not lifted, dropped, closed on
                                           # nothing): the collection runs a self-check next; the caller clears it
+        self.turn_misses = 0  # turns in a row the object did not follow (TURN_MISSES)
+        self.turns_left: int | None = None  # clamped turns left in this arrange (ARRANGE_TURNS); None: no cap
+        self._turn_pending = None  # (name, outline before, planned deg) of the last clamped turn, for `_turn_followed`
         self._done: list | None = None  # reset: (move, ok) done in this reset (`_skip`)
         self.failed: set = set()  # play: (primitive, object) that failed in this episode (`collect` clears it)
         self.hold = 0  # play: draws left before an undo may be drawn (PLAY_HOLD; set by `collect`)
@@ -517,7 +585,7 @@ class Primitives:
         # its widened range was restored; the next move kept 1.0 as its target, the env clipped every step back to 0.825
         # and the park was sent for ever)
         target[4] = np.clip(target[4], *self.u._gripper_range)
-        if not np.isclose(target[4], GRIP_LEVELS, atol=1e-4).any():
+        if not np.isclose(target[4], (*GRIP_LEVELS, SLOT_WALL_OPEN), atol=1e-4).any():
             raise ValueError(f"{label}: gripper {target[4]:.3f} is not one of GRIP_LEVELS {GRIP_LEVELS}")
         limit = self.u.max_delta * (self.rng.uniform(*STEP_SCALE) if self.rng is not None else 1.0)
         limit[4] = self.u.max_delta[4]  # the gripper is binary (Kei, 2026-11-27): all of it in the first step, as far as
@@ -592,17 +660,24 @@ class Primitives:
             self.on_step(f"{name}: close again", blocked)
         return not blocked
 
-    def _let_go(self, name: str) -> bool:
+    def _let_go(self, name: str, grip: float | None = None) -> bool:
         """Open the gripper here; if the filter blocks that (a tip would push a neighbour against the frame), go up
         a step at a time and open as soon as it is allowed: the object drops from there (Kei, 2026-11-25). The first
         step is to just above the rope (tips at OVER_ROPE_TIP_MM; Kei, 2026-12-11, slot_carry_1: blocked by the rope
         against the frame at the glass and at z 0.25, tips 7 mm on cell 20, the slot was let go from 13.5 mm)."""
-        grip = ROPE_OPEN if self.env.held == ["rope"] else self.open  # play_3: opened fully, the rope's tips hit the frame (4x)
+        grip = grip if grip is not None else ROPE_OPEN if self.env.held == ["rope"] else self._open_to()  # play_3: opened fully, the rope's tips hit the frame (4x)
         while not self.goto(f"{name}: let go", grip=grip):
             z, over = float(self.u._target_pos[2]), z_for_tip(OVER_ROPE_TIP_MM)
             if z >= 1.0 or not self.goto(f"{name}: no room to open, up a step", z=over if z < over - 1e-6 else min(1.0, z + 0.25)):
                 return False
+        self._grasp_open = None
         return True
+
+    def _open_to(self) -> float:
+        """How far to open to let go: no wider than the grasp came down with (that room was checked; bank_a rearrange
+        ep 14, 2026-12-15: the slot's end grasp at 0.6, one tip in the 13.5 mm notch, was let go at 0.825; the notch
+        tip swung ~10 mm out into the far wall and tipped the slot over)."""
+        return min(self.open, getattr(self, "_grasp_open", None) or self.open)
 
     def _cmd(self, tips_xy, rot: float) -> dict:
         """The commanded x, y that puts the tips' midpoint at tips_xy with the gripper at `rot` (0 to 1)."""
@@ -731,6 +806,7 @@ class Primitives:
             if not why and n != name and not (soft and n == "rope") and getattr(s, "footprint_xy", None) is not None and s.height_mm > tip - cf.CLEAR_MM:
                 g = min(_gap_mm(f, s.footprint_xy) for f in cf.finger_polys(down))
                 why = f"the tips would come down {g:.1f} mm from {n} (needs {PUSH_CLEAR_MM:.0f})" if g < PUSH_CLEAR_MM else ""
+        why = why or self._shoves_slot(name, plan)
         ig = ("rope",) if over_rope else ()
         for a, b, sf in ((over, down, ("rope",) if soft else ()), (down, [*self._cmd(end, rot).values(), z, rot, self.closed], ())):
             v = cf.check(a, b, self.env.states, soft=sf, ignore=ig) if not why else None
@@ -738,6 +814,40 @@ class Primitives:
         if why and say:
             print(f"push {name}: {why}, not tried", flush=True)
         return why
+
+    def _shoves_slot(self, name: str, plan) -> str:
+        """Why the push `plan` of `name` would shove the slot into another rigid object, or an object as tall as a cube
+        into the slot (SLOT_SHOVE_MM, SLOT_SHOVE_LOW_MM), or "" (`_shoves_along`; the push's tip starts behind the outline)."""
+        s = self.env.states.get(name)
+        rot, start, end, _ = plan
+        if s is None or getattr(s, "footprint_xy", None) is None:
+            return ""
+        d = (np.asarray(end, float) - np.asarray(start, float))
+        d /= np.linalg.norm(d)
+        fp = np.asarray(s.footprint_xy, float)
+        moved = float((np.asarray(end, float) - np.asarray(s.xy, float)) @ d + ((np.asarray(s.xy, float) - fp) @ d).max()) / cf.MM + cf.FINGER_MM[1] / 2
+        return self._shoves_along(name, d, moved)
+
+    def _shoves_along(self, name: str, d, moved_mm: float, states: dict | None = None) -> str:
+        """Why moving `name` moved_mm along unit d (a push, or a clamped `slide`) would shove the slot into another
+        rigid object, or an object as tall as a cube into the slot, or "". The outline is moved in 1 mm steps; only a gap
+        that closes counts (moving away from or along a neighbour it touches is fine). 2026-12-15 23:51: a slot slide
+        rode the slot onto the pan's edge, inclined (eval_trial_2 roomy reach knn). ponytail: a chain is not followed."""
+        states = self.env.states if states is None else states
+        s = states.get(name)
+        if s is None or getattr(s, "footprint_xy", None) is None:
+            return ""
+        if name != "slot" and getattr(s, "height_mm", 0.0) < SLOT_SHOVE_LOW_MM:
+            return ""  # the pan meets the slot's base: it slides
+        d, fp = np.asarray(d, float), np.asarray(s.footprint_xy, float)
+        others = {n: o.footprint_xy for n, o in states.items() if n not in (name, "rope") and (name == "slot" or n == "slot")
+                  and getattr(o, "status", "on_glass") == "on_glass" and getattr(o, "footprint_xy", None) is not None}
+        for n, o in others.items():
+            g0 = _gap_mm(fp, o)
+            g = min(_gap_mm(fp + d * k * cf.MM, o) for k in np.arange(1.0, max(moved_mm, 0.0) + 1.0))
+            if g < min(SLOT_SHOVE_MM, g0 - 0.5):  # closing: sliding along a neighbour it touches is not
+                return f"it would shove {'slot into ' + n if name == 'slot' else name + ' into the slot'} ({g:.1f} mm; the slot tips over)"
+        return ""
 
     def push(self, name: str, direction, dist_mm: float, onto_rope: bool = False, offset_mm: float = 0.0) -> bool:
         """Push `name` by dist_mm along `direction` (robot x, y) with the closed gripper held across the direction.
@@ -768,10 +878,11 @@ class Primitives:
         return cf.finger_polys([*self._cmd(c, rot).values(), 0.0, rot, grip])
 
     def _lower(self, c, th: float, grip: float):
-        """The filter's verdict on going straight down (`_down_z`) at midpoint c, axis th, opened to grip."""
+        """The filter's verdict on going straight down (`_down_z`) at midpoint c, axis th, opened to grip, with every
+        other rigid object's outline ROOM_FRAC larger (planning only; the descent itself is judged on the outlines seen)."""
         rot = cf.rot_for(th)
         over = [*self._cmd(c, rot).values(), 1.0, rot, grip]
-        return cf.check(over, [*over[:2], self._down_z(c, th, grip), rot, grip], self.env.states)
+        return cf.check(over, [*over[:2], self._down_z(c, th, grip), rot, grip], _roomier(self.env.states, c))
 
     def _down_z(self, c, th: float, grip: float) -> float:
         """How far a grasp at midpoint c, axis th, opened to grip goes down: to the glass, or with a tip in the slot's
@@ -961,12 +1072,16 @@ class Primitives:
         back here: it stays a problem, for a person. The pan is never carried (by its handle it tilts), only slid or
         pushed. `scripts/debug/reset_replay.py` runs this on saved scenes offline."""
         problems = self.scene_check()
+        if TIPPED in problems:
+            return problems
         self._done = []
         try:
             for _ in range(RESET_ACTIONS):
                 if not any(self._reset_step(p.split(":")[0]) for p in problems):  # the first object with an action
                     break
                 problems = self.scene_check()
+                if TIPPED in problems:
+                    break
         finally:
             self._done = None
         return problems
@@ -979,7 +1094,9 @@ class Primitives:
         objects placed where their place is free and the move touches nothing, else spread apart, then small rope touch-ups (Kei, 2026-12-08,
         after tasks_test: the one-object-at-a-time order knocked placed objects off again). Placed: within
         ARRANGE_TOL_MM, the slot and the pan within ARRANGE_TURN_DEG of their angle, the rope within ARRANGE_ROPE_MM
-        (`rope_off_mm`). Returns what is left (none: arranged); a cube stacked otherwise (on the other cube) has no
+        (`rope_off_mm`). A scene that is in range at the first look (every rigid object within ARRANGE_TOL_MM and its turn, the
+        rope placed, nothing stacked) is left as it is: no crowding rule, no polish (Kei, 2026-12-14: the cubes 7 and 8 mm
+        off, too near each other for the crowding rule, cost two cases' arranges and then a skip). Returns what is left (none: arranged); a cube stacked otherwise (on the other cube) has no
         primitive and stays, for a person. A move that failed is not planned again, nor one done 3 times."""
         from cloudgripper_wm import arrange_plan as ap
         self._arrange_target, self._arrange_detours, self._arrange_near = target, {}, []
@@ -988,10 +1105,16 @@ class Primitives:
         self._done, self._arrange_seen, self._arrange_met, self._arrange_stalls, self._arrange_plan = [], {}, set(), 0, None  # per arrange (the met set
         # carried over, a robot session's next arrange would count scenes by the target as revisits)
         tried = lambda label: arrange_tried(self._done, label)
+        self.turns_left = ARRANGE_TURNS
         try:
             for i in range(ARRANGE_ACTIONS + 1):  # the last round only looks
+                if self._turn_pending is not None:
+                    self._turn_followed(*self._turn_pending)
+                    self._turn_pending = None
+                if self.turn_misses >= TURN_MISSES:  # the rotation may be faulty: nothing more until the self-check
+                    return [f"stopped: {self.surprise}"]
                 problems = self._arrange_look(first=i == 0)
-                if any(p.startswith("could not park") for p in problems):
+                if any(p.startswith("could not park") for p in problems) or TIPPED in problems:
                     return problems
                 left, acted = [], i == ARRANGE_ACTIONS
                 todo = [n for n in ARRANGE_ORDER if n in self.env.states and target.get(n, {}).get("status") == "on_glass"]
@@ -1021,24 +1144,35 @@ class Primitives:
                         # used up half the actions, diag_1 episode 55, 2026-12-10)
                         print(f"arrange: {n} stacked, doing: {m.label}", flush=True)
                         acted = self._did(m.label, m.run)
-                rope_off = None
+                rope_off, in_range = None, not left  # in range: as placed, without the crowding rule (first look only)
                 for n in todo:
                     s, t = self.env.states[n], target[n]
                     if s.status == "stacked":
+                        in_range = False
                         continue
                     if n == "rope":
                         rope_off = rope_off_mm(s.footprint_xy, t["footprint_xy"]) if s.status == "on_glass" else np.inf
                         if s.status != "on_glass" or not rope_placed(s.footprint_xy, t["footprint_xy"]):
                             left.append(f"rope: {rope_off:.0f} mm from its place (centre or turn), not overlapping it enough")
                             rope_off = max(rope_off, ARRANGE_ROPE_MM + 1e-6)  # touch-ups go on (`_arrange_pick`)
+                            in_range = False
                         else:
                             rope_off = 0.0  # placed
                         continue
                     off = np.linalg.norm(np.subtract(t["xy"], s.xy)) / cf.MM if s.status == "on_glass" else np.inf
-                    if off > ARRANGE_TOL_MM:
-                        left.append(f"{n}: {off:.0f} mm from its place")
+                    tol = ap.tol_mm(self.env.states, n, target)
+                    turned = abs(ap._off(self.env.states, n, target)[1]) if n in ("slot", "pan") and off <= ARRANGE_TOL_MM else 0.0
+                    in_range = in_range and off <= ARRANGE_TOL_MM and turned <= ARRANGE_TURN_DEG
+                    if off > tol:
+                        left.append(f"{n}: {off:.0f} mm from its place" + (" (too near a neighbour)" if tol < ARRANGE_TOL_MM else ""))
                     elif n in ("slot", "pan") and abs(deg := ap._off(self.env.states, n, target)[1]) > ARRANGE_TURN_DEG:  # the slot's mod 180
                         left.append(f"{n}: turned {deg:.0f} deg from its place")
+                if i == 0 and in_range and not acted and not self.arrange_polish:  # arrange_polish: set by the
+                    # collection after a missed task (bank_a rearrange on the mock, 2026-12-14: an arrange stopped at its
+                    # step cap before the polish, the white cube 14 mm off by the pan; in range, the next arranges left
+                    # it there, and the task's grasp found no room three times)
+                    print("arrange: in range at the first look, nothing to do", flush=True)
+                    return []
                 if not left and not acted and ARRANGE_SEARCH and i < ARRANGE_ACTIONS:  # arranged: put a placed but
                     # still visibly off object right onto its place (arrange_search.polish), then look again
                     from cloudgripper_wm import arrange_search
@@ -1051,17 +1185,28 @@ class Primitives:
                     if not left or i == ARRANGE_ACTIONS:
                         return left
                     continue
+                if ARRANGE_EXACT and (m := ap.exact_move(self, target, tried)) is not None:  # an object carried right onto
+                    # its place when that fits now, without a search (Kei, 2026-12-14: a cube moved aside and back)
+                    print(f"arrange: {len(left)} left, exact move: {m.label}", flush=True)
+                    self._arrange_plan = None  # the search's plan is for the scene before
+                    self._did(m.label, m.run)
+                    continue
                 m = self._arrange_pick(target, tried, rope_off)
                 if ARRANGE_SEARCH:  # the rule's pick against other first moves, each played on in the mock (arrange_search)
                     from cloudgripper_wm import arrange_search
                     m = arrange_search.choose(self, target, tried, m)
+                if m is None and ARRANGE_SEARCH:  # nothing nearer, a cube on the pan no push takes off: the rule's room
+                    # move, after which the push is tried again (bank_a rearrange on the mock, 2026-12-14: the white
+                    # cube left on the pan in 1 of 3 arranges back, the search's score blind to the push it makes room for)
+                    m = next((r for n in todo if self.env.states[n].status == "stacked" and self.env.states[n].on == "pan"
+                              and (r := ap.room_for_stack(self, n, tried)) is not None), None)
                 if m is None:
                     return left
                 print(f"arrange: {len(left)} left, doing: {m.label}", flush=True)
                 self._did(m.label, m.run)
             return left
         finally:
-            self._done, self._arrange_target = None, None
+            self._done, self._arrange_target, self.turns_left = None, None, None
 
     def _arrange_look(self, first: bool) -> list[str]:
         """The arrange's look before each move: from where the arm is, raised; the park and scene check only first and
@@ -1070,7 +1215,10 @@ class Primitives:
         arrange_robot_1's 592 steps; there the look from the raised arm matched the parked one every time (statuses the
         same, centres within 2 to 4 mm, the rope within 10)."""
         if not first and self.goto("arrange: up", z=1.0):
-            if all(s.status == "on_glass" for s in self.env.look_again().values()):
+            states = self.env.look_again()
+            if "slot" in states and states["slot"].status == "on_glass" and slot_tipped(states["slot"]):
+                return [TIPPED]
+            if all(s.status == "on_glass" for s in states.values()):
                 return []
         return self.scene_check()
 
@@ -1134,6 +1282,8 @@ class Primitives:
             s = states.get(name)
             if s is None or s.status not in ("on_glass", "stacked"):
                 problems.append(f"{name}: {'not tracked' if s is None else s.status + (' on ' + s.on if s.on else '')}")
+            elif name == "slot" and s.status == "on_glass" and slot_tipped(s):
+                problems.append(TIPPED)  # no primitive rights it; a grasp planned on the upright slot may land on its side
             elif s.status == "on_glass":
                 edge = self._edge_mm(name, s)
                 if edge < EDGE_MM:
@@ -1264,10 +1414,12 @@ class Primitives:
                                       for h in (k * sg for k in PAN_OFFSET_MM for sg in (1, -1)) for t in a + np.arange(0, np.pi, np.pi / 18)]
         elif name == "slot":  # across its 15 mm width, on one of its walls (the middle is only the 5 mm base under the
             # notch); then by the end: the tips along its length on a wall, one in the notch (Kei, 2026-12-11: only the
-            # end needs room, not both long sides)
+            # end needs room, not both long sides). Across, mid-open (SLOT_WALL_OPEN) before the end grasp: the tracked outline is ~20 mm
+            # wide (63 eval scenes, 2026-12-14; Slot.stl 15), so at 0.825 the tips are 1.3 mm clear and refused, and the end
+            # grasp's notch tip (3.1 mm from the far wall) landed on the wall (DP trial, 2026-12-14)
             a = _rect_angle(s.footprint_xy)[0]
             ks = [along_mm] if along_mm is not None else [SLOT_WALL_MM, -SLOT_WALL_MM]
-            spots = [(c + k * cf.MM * np.array([np.cos(a), np.sin(a)]), th, g) for th, g in ((a + np.pi / 2, self.open), (a, SLOT_END_OPEN)) for k in ks]
+            spots = [(c + k * cf.MM * np.array([np.cos(a), np.sin(a)]), th, g) for th, g in ((a + np.pi / 2, self.open), (a + np.pi / 2, SLOT_WALL_OPEN), (a + np.pi / 2, WIDE_OPEN), (a, SLOT_END_OPEN)) for k in ks]
         else:
             # Near the frame the tips go along it: the open tips reach 16 mm either way and would be over the frame
             # otherwise. Right against it they also go EDGE_SHIFT_MM towards the glass (the wide side of a tip would
@@ -1311,20 +1463,24 @@ class Primitives:
                 return self.grasp(name, make_room=make_room - 1, lift=lift, prefer=prefer, spot=spot)
             print(f"grasp {name}: no room for the tips ({ways[-1][1] if ways else 'no spot for it'}), not tried", flush=True)
             return False
+        self._grasp_open = grip  # let go no wider (`_open_to`)
         self._grasp_z = self._down_z(c, th, grip)  # put down at this height again (`place`): the end grasp holds the slot high
         rng0 = self.u._gripper_range
         self.u._gripper_range = (rng0[0], max(rng0[1], grip))  # the round-part grasp only: the env clips to the range
         c0 = self._top_c(name) if lift else None
         try:
-            end = name == "slot" and self._grasp_z > 0  # the end grasp: checked above, on the outline seen before the
-            # gripper is over it; under the gripper that outline swells (slot_end_1, 2026-12-11: 27 -> 34.6 mm long, the
-            # centre 4 mm off, and the descent was refused with the outer tip 5.4 mm past the real end): soft for the descent
+            # the spot was checked above, on the outline seen before the gripper is over it; under the gripper that
+            # outline swells, so the object is soft for the descent (pushes and jams still judged). slot_end_1,
+            # 2026-12-11: the end grasp's 27 -> 34.6 mm long, refused with the outer tip 5.4 mm past the real end;
+            # demos_3 roomy rearrange ep 59, 61 (2026-12-13): a wall grasp planned 2.3-2.5 mm clear, 1.8-2.2 mm under
+            # the gripper, refused (LOWER_MM 1.5); ep 45 the same for cube_blue
             ok = self._run(f"grasp {name}", [("up", dict(z=1.0)), ("open", dict(grip=grip)), ("turn", dict(rot=rot)), ("over it", self._cmd(c, rot))])
-            self.env.soft = ("slot",) if end else self.env.soft
+            soft0 = self.env.soft
+            self.env.soft = (*soft0, name)
             try:
                 ok = ok and self._run(f"grasp {name}", [("down", dict(z=self._grasp_z))])
             finally:
-                self.env.soft = () if end else self.env.soft
+                self.env.soft = soft0
             ok = ok and self._run(f"grasp {name}", [("close", dict(grip=self.closed))]) and self._reclose(f"grasp {name}")
         finally:
             self.u._gripper_range = rng0
@@ -1363,11 +1519,32 @@ class Primitives:
         dist_mm along `direction` on the glass, let go and go up (Kei, 2026-11-27). The pan's round part does not
         lift (prim_27: it rose 5 px), but it can be slid away from the frame, after which a grasp or a push has room;
         a loose clamp still moves it, the tip behind it pushing."""
+        d = np.asarray(direction, float) / np.linalg.norm(direction)
+        why = self._shoves_along(name, d, dist_mm)
+        if why:
+            print(f"slide {name}: {why}, not tried", flush=True)
+            return False
         if not self.grasp(name, lift=False):
             return False
-        d = np.asarray(direction, float) / np.linalg.norm(direction)
-        x, y = np.asarray(self.u._target_pos[:2], float) + d * dist_mm * cf.MM
-        return self._run(f"slide {name}", [("slide", dict(x=float(x), y=float(y))), ("let go", dict(grip=self.open)), ("up", dict(z=1.0))])
+        x0, y0 = (float(v) for v in self.u._target_pos[:2])
+        x, y = np.array([x0, y0]) + d * dist_mm * cf.MM
+        return self._run(f"slide {name}", [("slide", dict(x=float(x), y=float(y)))]) and \
+            self._release_clamp(f"slide {name}", [dict(x=x0, y=y0)])
+
+    def _release_clamp(self, name: str, back: list[dict]) -> bool:
+        """Let go of an object clamped on the glass (`slide`, `turn`) and go up. If the filter blocks the opening here,
+        the object is carried back along `back` to where it was clamped (the open tips came down there) and let go
+        there; the move then counts as failed. Never raised while clamped first: 2026-12-12 (demos_3 roomy rearrange
+        ep 30) a slide's let-go was blocked by the pan at the frame, `_let_go` stepped up with the slot clamped, every
+        step was blocked, and the slot was dropped from the top height onto its side. Blocked there too: `_give_up`."""
+        if self.goto(f"{name}: let go", grip=self._open_to()):
+            return self.goto(f"{name}: up", z=1.0)
+        print(f"{name}: no room to let go here, back to where it was clamped", flush=True)
+        if all(self.goto(f"{name}: back", **kw) for kw in back) and self.goto(f"{name}: let go there", grip=self._open_to()):
+            self.goto(f"{name}: up", z=1.0)
+            return False
+        self._give_up(name)
+        return False
 
     def turn(self, name: str, deg: float) -> bool:
         """Clamp `name` where it lies (as `slide`), turn it by `deg` (counter-clockwise in robot x, y) about its own
@@ -1377,6 +1554,9 @@ class Primitives:
 
         The object overshoots the tips' turn (`TURN_OVER`, measured): the gripper is turned less (`turn_command`).
         ponytail: one fit per object; a loose clamp or one off its centre still differs: arrange's closed loop places it again."""
+        if self.turns_left is not None and self.turns_left <= 0:
+            print(f"turn {name}: no clamped turn left in this arrange (ARRANGE_TURNS {ARRANGE_TURNS})", flush=True)
+            return False
         s = self._on_glass(name)
         # the clamp with the most of the gripper's range left in the turn's direction first (tips are symmetric: an
         # axis is taken mod 180 deg, so a fresh clamp after a turn that ran out of range starts again from the other
@@ -1407,14 +1587,48 @@ class Primitives:
         why = "the frame" if self._edge_mm(name, SimpleNamespace(footprint_xy=moved)) < EDGE_MM else \
             next((n for n, o in self.env.states.items() if n not in (name, "rope") and getattr(o, "footprint_xy", None) is not None
                   and _gap_mm(moved, np.asarray(o.footprint_xy)) < TURN_CLEAR_MM), None)  # the rope is soft: pushed aside
-        if why or abs(np.degrees(t)) < 1:
-            print(f"turn {name}: {'too near ' + why if why else 'no turn left in the gripper range'} after {np.degrees(t):.0f} deg, not turned", flush=True)
-            self._run(f"turn {name}", [("let go", dict(grip=self.open)), ("up", dict(z=1.0))])
-            return False
         n = max(1, int(np.ceil(abs(rot1 - pose[3]) / TURN_STEP)))
         steps = [(f"turn {k + 1}/{n}", dict(**self._cmd(o + R(float(cf.turned(rk)) - th0) @ (c - o), rk), rot=float(rk)))
                  for k, rk in enumerate(np.linspace(pose[3], rot1, n + 1)[1:])]
-        return self._run(f"turn {name} {np.degrees(t):.0f} deg", [*steps, ("let go", dict(grip=self.open)), ("up", dict(z=1.0))])
+        if not why and abs(np.degrees(t)) >= 1:  # room to let go where the turn ends, on the scene as it should leave it:
+            # otherwise the clamp is turned back (the servo's load twice; 2026-12-14 the break came after one such)
+            end = np.array([steps[-1][1].get(k, v) for k, v in zip(("x", "y", "z", "rot", "grip"), self.u._target_pos)], float)
+            S2 = dict(self.env.states)
+            S2[name] = copy.copy(S2[name])
+            S2[name].footprint_xy, S2[name].xy = moved, moved.mean(0)
+            if not cf.check(end, [*end[:4], self.open], S2, held=tuple(self.env.held) or (name,)).allowed:
+                why = "no room to let go at the end"
+        if why or abs(np.degrees(t)) < 1:
+            reason = why if why and why.startswith("no room") else f"too near {why}" if why else "no turn left in the gripper range"
+            print(f"turn {name}: {reason} after {np.degrees(t):.0f} deg, not turned", flush=True)
+            self._run(f"turn {name}", [("let go", dict(grip=self._open_to())), ("up", dict(z=1.0))])
+            return False
+        if self.turns_left is not None:
+            self.turns_left -= 1
+        back = [kw for _, kw in steps[-2::-1]] + [dict(x=float(pose[0]), y=float(pose[1]), rot=float(pose[3]))]
+        before = np.asarray(s.footprint_xy, float)
+        ok = self._run(f"turn {name} {np.degrees(t):.0f} deg", steps) and self._release_clamp(f"turn {name}", back)
+        if ok:  # judged at the arrange's next look (the mock scene follows a turn only once it has returned)
+            self._turn_pending = (name, before, float(np.degrees(turn_result(name, t))))
+        return ok
+
+    def _turn_followed(self, name: str, before, want_deg: float) -> None:
+        """After a clamped turn: did the object turn with the gripper? TURN_MISSES in a row that did not (less than
+        TURN_FOLLOW_SHARE of the planned turn) are a surprise: the rotation may have stopped following its command
+        (2026-12-14: robot20's servo, the pan stayed put through five turns and the run went on for 20 minutes)."""
+        s = self._on_glass(name)
+        if s is None or abs(want_deg) < TURN_FOLLOW_MIN_DEG:
+            return
+        got = turn_error_deg(before, s.footprint_xy)  # the turn that brings the outline before onto the one now
+        if name == "slot":
+            got = (got + 90) % 180 - 90  # the same turned 180 deg
+        if abs(got) >= TURN_FOLLOW_SHARE * abs(want_deg) and np.sign(got) == np.sign(want_deg):
+            self.turn_misses = 0
+            return
+        self.turn_misses += 1
+        print(f"turn {name}: turned {got:.0f} deg of {want_deg:.0f} planned ({self.turn_misses} in a row did not follow)", flush=True)
+        if self.turn_misses >= TURN_MISSES:
+            self.surprise = f"turn {name}: the object did not follow {self.turn_misses} turns in a row (rotation fault?)"
 
     def _top_c(self, name: str):
         """Centre of `name`'s top-view mask (x, y px), or None."""
@@ -1785,7 +1999,7 @@ class Primitives:
             start = c - d * (back + (cf.STACK_GROW_MM + half_tip + cf.LOWER_MM + 1) * cf.MM)
             land = c + d * (front + (OFF_PAN_MM + half_cube) * cf.MM)
             end = land - d * (half_cube + half_tip) * cf.MM
-            if not (x0 + m <= land[0] <= x1 - m and y0 + m <= land[1] <= y1 - m and _clear_of(land, others, half_cube + 5)):
+            if not (x0 + m <= land[0] <= x1 - m and y0 + m <= land[1] <= y1 - m and _clear_of(land, others, half_cube + OFF_PAN_GAP_MM)):
                 reason = "it would land at the frame or on another object"
                 continue
             over = [*self._cmd(start, rot).values(), 1.0, rot, self.closed]
@@ -1794,7 +2008,9 @@ class Primitives:
             if not all(ax <= q[0] <= bx and ay <= q[1] <= by for q in (over, last)):
                 reason = "outside the arm's range"
                 continue
-            v = cf.check(over, down, self.env.states, [cube])  # the cube moves with the tips: as held (cube_off_pan)
+            v = cf.check(over, down, self.env.states, [cube], soft=("rope",))  # the cube moves with the tips: as held (cube_off_pan);
+            # the tips may come down onto the soft rope beside the pan, as for the notch push (Kei, prim_45; bank_a blue_onto_pan,
+            # 2026-12-14: the rope by the pan blocked 4 of 8 directions, one only by the tips' way down)
             v = cf.check(down, last, self.env.states, [cube]) if v.allowed else v
             if v.allowed:
                 return rot, start, end, land
@@ -1817,12 +2033,13 @@ class Primitives:
         if not self._run(f"{cube} off pan", [("up", dict(z=1.0)), ("close", dict(grip=self.closed)), ("turn", dict(rot=rot)),
                                              ("beside the pan", self._cmd(start, rot))]):
             return False
-        self.env.ignore = (cube,)  # pushed on purpose: no obstacle (not held: that fills the space between the tips)
-        try:
-            ok = all(self.goto(f"{cube} off pan: {label}", **kw) for label, kw in
-                     (("down", dict(z=z_for_tip(PAN_PUSH_TIP_MM))), ("push", self._cmd(end, rot))))
+        self.env.ignore, self.env.soft = (cube,), ("rope",)  # pushed on purpose: no obstacle (not held: that fills the
+        try:  # space between the tips); the way down may end on the soft rope (`_off_pan_plan`), the push treats it as always
+            ok = self.goto(f"{cube} off pan: down", z=z_for_tip(PAN_PUSH_TIP_MM))
+            self.env.soft = ()
+            ok = ok and self.goto(f"{cube} off pan: push", **self._cmd(end, rot))
         finally:
-            self.env.ignore = ()
+            self.env.ignore, self.env.soft = (), ()
         ok = self.goto(f"{cube} off pan: up", z=1.0) and ok
         if not (ok and self.goto(f"{cube} off pan: to the park to look", x=PARK[0], y=PARK[1])):
             return False

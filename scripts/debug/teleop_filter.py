@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.10,<3.13"
 # dependencies = ["sam2>=1.1.0", "torch", "torchvision", "numpy", "opencv-python", "huggingface_hub", "pyyaml",
-#                 "scikit-learn", "requests", "websocket-client"]
+#                 "scikit-learn", "requests", "websocket-client", "gymnasium", "shapely", "matplotlib"]
 # ///
 """Teleoperate cell 20 (default) or 23 one move at a time, to test the collision filter by eye. THIS MOVES THE ROBOT.
 
@@ -46,6 +46,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "third_party/cloudgripper-api"), str(ROOT)]
 from client.cloudgripper_client import GripperRobot  # noqa: E402
 from cloudgripper_wm import collision_filter  # noqa: E402
+from cloudgripper_wm.envs.cloudgripper_env import sent_command  # noqa: E402
 from cloudgripper_wm.perception import SceneTracker, draw_states  # noqa: E402
 from cloudgripper_wm.utils.cloudgripper_image_processor import CloudGripperImageProcessor  # noqa: E402
 
@@ -143,10 +144,11 @@ def send(old, new):
         ok &= robot.move_xy(new[0], new[1]) is not None
     if new[2] != old[2]:
         ok &= robot.move_z(new[2]) is not None
+    rot_deg, grip = sent_command(a.robot, new[3], new[4])  # the env's per-robot command calibration (CMD_CAL)
     if new[3] != old[3]:
-        ok &= robot.rotate(int(round(new[3] * 180))) is not None
+        ok &= robot.rotate(rot_deg) is not None
     if new[4] != old[4]:
-        ok &= robot.move_gripper(new[4]) is not None
+        ok &= robot.move_gripper(grip) is not None
     return ok
 
 

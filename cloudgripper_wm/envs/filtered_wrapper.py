@@ -128,6 +128,14 @@ class FilteredCloudGripperWrapper(gym.Wrapper):
         else:
             self.held = verdict.held
         self.last_action = np.asarray(action, dtype=np.float32).copy()
-        out = self.env.step(action)
+        # blocked: the pose is held, nothing moves, so no wait before the pictures (Kei, 2026-12-14: the callers' wait
+        # is for the move they asked for; HIQL's reach runs had 20-37 of 60 steps blocked, ~1 s each)
+        wait = u.dwell_time
+        if not verdict.allowed:
+            u.dwell_time = 0.0
+        try:
+            out = self.env.step(action)
+        finally:
+            u.dwell_time = wait
         self._see()
         return out

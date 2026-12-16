@@ -1,5 +1,5 @@
 {
- "source": "Kei, 2026-12-10: arrange test layout from the roomy candidates (layouts/roomy_candidates.png): the rope as at the start of play_4 episode 178 (0000.npz), the rigid objects placed for the largest smallest gap (11.1 mm), 15 mm from the frame (scratchpad design_roomy.py); reach and rearrange (Kei, 2026-12-11 evening): reach poses front centre and the far corners, 15 mm inside the glass; rearrange's blue spot and slot push (along its length, 20 mm) chosen on the mock: the goal reached in all 6 orders (scratchpad rearr/try.py)",
+ "source": "Kei, 2026-12-10: arrange test layout from the roomy candidates (layouts/roomy_candidates.png): the rope as at the start of play_4 episode 178 (0000.npz), the rigid objects placed for the largest smallest gap (11.1 mm), 15 mm from the frame (scratchpad design_roomy.py); reach and rearrange (Kei, 2026-12-11 evening): reach poses front centre and the far corners, 15 mm inside the glass; rearrange's blue spot and slot push (along its length, 20 mm) chosen on the mock: the goal reached in all 6 orders (scratchpad rearr/try.py); rearrange (Kei, 2026-12-12) fixed order and the slot slid (clamped), not pushed: order slot, white onto pan, blue carry (mock from the layout: orders 201, 210, 120 reached, arrange back clean; with the slide after the white cube the clamp's opening pushed the pan to the frame); check on the real starts once demos come in",
  "layout": "start_layout.npz",
  "reach": {
   "poses": [
@@ -22,12 +22,17 @@
    0.2,
    0.55
   ],
-  "slot_push": {
+  "slot_slide": {
    "direction": [
     0.2924,
     -0.9563
    ],
    "mm": 20
-  }
+  },
+  "order": [
+   2,
+   0,
+   1
+  ]
  }
 }

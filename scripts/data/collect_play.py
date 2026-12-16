@@ -22,6 +22,7 @@ the machine sleeping cannot be reported."""
 import argparse
 import os
 import faulthandler
+import json
 import signal
 import smtplib
 import socket
@@ -112,7 +113,9 @@ def main():
         task = None
         if a.kind == "task":
             from cloudgripper_wm import seen_tasks
-            task = seen_tasks.load(*a.task)
+            done_before = sum(1 for l in open(out / "session.jsonl") if (e := json.loads(l)).get("event") == "episode_end"
+                              and e.get("kind") == "task" and e.get("reached")) if (out / "session.jsonl").exists() else 0
+            task = seen_tasks.load(*a.task, first_pose=done_before)  # a continued session goes on with the next goal pose
         reason = collect(prim, rec, out, a.episodes, np.random.default_rng(seed), kind=a.kind, cover_from=a.cover_from, task=task)
     except KeyboardInterrupt:
         reason, detail = "interrupted (Ctrl-C)", traceback.format_exc()  # where it was: a stall shows its place
