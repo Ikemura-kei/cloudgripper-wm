@@ -440,6 +440,25 @@ def test_grasp_checks_the_lift_and_place_checks_for_a_drop(prim):
     cube.mask_top = mask(400)
     # the top view never sees it rise: not lifted, the gripper opens and nothing is held
     assert not prim.grasp("cube_blue") and prim.env.held == [] and prim.log[-1][0] == "grasp cube_blue: not lifted, opening"
+    assert any("no rise seen, a step aside" in l for l, _ in prim.log)  # asked of the base view first: it stayed put
+    # 2026-12-16 eval: the top-view track sat on the slot and saw no rise, the lifted cube was let go from the top
+    # height and bounced onto the frame. From below it moves with the gripper: held, and the place puts it down
+    last = [np.array(u._target_pos[:2], float)]
+
+    def carried(b, t):  # the mock cube moves with the arm while it is held
+        d, last[0] = np.array(u._target_pos[:2], float) - last[0], np.array(u._target_pos[:2], float)
+        if prim.env.held:
+            cube.footprint_xy, cube.xy = cube.footprint_xy + d, np.asarray(cube.xy, float) + d
+        return prim.scene
+    prim.env._tracker.step = carried
+    prim.surprise = None
+    prim.log.clear()
+    assert prim.grasp("cube_blue") and prim.env.held == ["cube_blue"] and prim._lifted is None and prim.surprise is None
+    assert not any("opening" in l for l, _ in prim.log)
+    assert prim.place((0.6, 0.5)) and prim.env.held == [] and np.hypot(*(cube.xy - np.array((0.6, 0.5)))) < 3 * cf.MM
+    assert "place: let go" in [l for l, _ in prim.log]
+    prim.env._tracker.step = lambda b, t: prim.scene
+    cube.footprint_xy, cube.xy = cube.footprint_xy + (np.array((0.5, 0.5)) - cube.xy), (0.5, 0.5)
     # it rises with the lift: held
     prim.env._tracker.step = lambda b, t: (setattr(cube, "mask_top", mask(300 if prim.env.held and u._target_pos[2] > 0.9 else 400)), prim.scene)[1]
     assert prim.grasp("cube_blue") and prim.env.held == ["cube_blue"]

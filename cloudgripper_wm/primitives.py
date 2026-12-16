@@ -186,6 +186,7 @@ DROP_X_PX = 100            # ... sideways: a gripper turned on the carry moves t
                            # 2026-12-11: white_into_slot held over the slot read 51 px off sideways, 23 down: "dropped" twice)
 FREE_MM = 22.0             # reset: a cube is put down at least this far from every other object's outline
 FREE_MIN_MM = 18.0         # ... or this far when no place is that free
+WIGGLE_MM = 12.0           # `_follows`: the step aside that tells a held object (it comes along) from one left on the glass
 PARK = CELL_PARK["robot20"]  # scene check: the arm looks from here at the top height, as the reset's first look
 EDGE_MM = 10.0             # scene check: closest a rigid object may lie to the frame (the rope: some part of it farther).
                            # ponytail: first guess (a tip is 5 mm, plus the filter's margins); tune in supervised runs
@@ -658,6 +659,31 @@ class Primitives:
             print(f"{name}: {self.surprise}", flush=True)
         elif self.env.held:
             self.goto(f"{name}: given up, dropping {', '.join(self.env.held)}", grip=self.open)
+
+    def _follows(self, name: str, label: str) -> bool | None:
+        """Is `name` in the closed gripper? Asked of the base view when the top view saw no rise: the gripper goes
+        WIGGLE_MM aside at the top height (the first of four directions the filter lets it, the one nearest the glass's
+        centre first) and the object's base-view centre is compared before and after. It moved along by half the arm's
+        move or more: True (recorded carries of cube_blue: 0.85 of the arm's move, never under 0.5); under a fifth:
+        False (it lies on the glass; up here the closed tips pass over everything); else, or no track: None."""
+        xy = lambda: None if (s := self.env.states.get(name)) is None or getattr(s, "xy", None) is None else np.array(s.xy, float)
+        o0, a0 = xy(), np.array(self.u._target_pos[:2], float)
+        if o0 is None or float(self.u._target_pos[2]) < 1.0:
+            return None
+        steps = [WIGGLE_MM * cf.MM * np.array(d, float) for d in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        for d in sorted(steps, key=lambda d: np.hypot(*(a0 + d - np.array(CENTRE)))):
+            self.goto(f"{label}: no rise seen, a step aside", x=float(a0[0] + d[0]), y=float(a0[1] + d[1]))
+            da = np.array(self.u._target_pos[:2], float) - a0
+            if np.hypot(*da) >= 0.66 * WIGGLE_MM * cf.MM:
+                break
+        else:
+            return None
+        o1 = xy()
+        if o1 is None:
+            return None
+        along = float(np.dot(o1 - o0, da) / np.dot(da, da))
+        print(f"{label}: the arm went {np.hypot(*da) / cf.MM:.0f} mm aside, {name} {along:.2f} of that in the base view", flush=True)
+        return True if along >= 0.5 else False if along <= 0.2 else None
 
     def _reclose(self, name: str) -> bool:
         """Send the closed command again (Kei, 2026-11-26: a gripper stopped by a wide object gets a fresh command), as
@@ -1530,6 +1556,12 @@ class Primitives:
         if ok and before is not None and after is not None:
             print(f"grasp {name}: rose {before[1] - after[1]:.0f} px in the top view (needs {LIFT_RISE_PX})", flush=True)
         if ok and before is not None and after is not None and before[1] - after[1] < LIFT_RISE_PX:
+            if self._follows(name, f"grasp {name}"):
+                # 2026-12-16 eval, bank_a: cube_blue's top-view track sat on the slot before it (0-2 px three times);
+                # the lifted cube was let go from the top height and twice bounced onto the frame
+                print(f"grasp {name}: the top view saw no rise ({before[1] - after[1]:.0f} px), but from below it moves with the gripper: held", flush=True)
+                self._lifted = None  # the top view is no judge of this one: `_still_held` passes
+                return True
             print(f"grasp {name}: it did not come up (top view: {before[1] - after[1]:.0f} px), letting go", flush=True)
             self.surprise = f"grasp {name}: did not come up"
             self.goto(f"grasp {name}: not lifted, opening", grip=self.open)  # opening also clears "holding"
