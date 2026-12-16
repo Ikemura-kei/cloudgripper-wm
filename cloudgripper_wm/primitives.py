@@ -909,6 +909,8 @@ class Primitives:
             return False
         rot, start, end, tip = plan
         label = f"push {name}"
+        s = self.env.states[name]
+        print(f"push {name}: centre ({s.xy[0]:.3f}, {s.xy[1]:.3f}), tips from ({start[0]:.3f}, {start[1]:.3f}) to ({end[0]:.3f}, {end[1]:.3f})", flush=True)
         if not self._run(label, [("up", dict(z=1.0)), ("close", dict(grip=self.closed)), ("turn", dict(rot=rot)), ("behind it", self._cmd(start, rot))]):
             return False
         over_rope = tip == OVER_ROPE_TIP_MM
@@ -1223,6 +1225,10 @@ class Primitives:
                         left.append(f"{n}: {off:.0f} mm from its place" + (" (too near a neighbour)" if tol < ARRANGE_TOL_MM else ""))
                     elif n in ("slot", "pan") and abs(deg := ap._off(self.env.states, n, target)[1]) > ARRANGE_TURN_DEG:  # the slot's mod 180
                         left.append(f"{n}: turned {deg:.0f} deg from its place")
+                print("arrange: sees " + ", ".join(  # what the planner goes by (2026-12-16 eval: blue-cube pushes that stopped at
+                    # the cube, planned for a cube 6 mm behind where its outline was drawn; no state had been saved)
+                    f"{n} ({s.xy[0]:.3f}, {s.xy[1]:.3f}) {np.linalg.norm(np.subtract(target[n]['xy'], s.xy)) / cf.MM:.1f} mm"
+                    for n in todo if n != "rope" and (s := self.env.states[n]).status == "on_glass"), flush=True)
                 if i == 0 and in_range and not acted and not self.arrange_polish:  # arrange_polish: set by the
                     # collection after a missed task (bank_a rearrange on the mock, 2026-12-14: an arrange stopped at its
                     # step cap before the polish, the white cube 14 mm off by the pan; in range, the next arranges left
@@ -2411,12 +2417,24 @@ class Primitives:
 CLAMP_VERBS = ("sliding", "carrying", "turning")  # arrange moves that start with a clamp or grasp of the object they name
 
 
+_MOVE_NUMBERS = re.compile(r"(.*) (\d+) mm at (-?\d+) deg (\(\w+\))")
+
+
+def _same_move(a: str, b: str) -> bool:
+    """The same arrange move for the "done 3 times" rule: the same label, or the same push or slide of the same object
+    within 2 mm and 5 deg (2026-12-16 eval, roomy white_into_slot: eleven pushes of the blue cube, 5 to 6 mm at -111 to
+    -114 deg, none of which moved it; each label was new)."""
+    ma, mb = _MOVE_NUMBERS.fullmatch(a), _MOVE_NUMBERS.fullmatch(b)
+    return a == b or bool(ma and mb and ma[1] == mb[1] and ma[4] == mb[4] and abs(int(ma[2]) - int(mb[2])) <= 2
+                          and abs((int(ma[3]) - int(mb[3]) + 180) % 360 - 180) <= 5)
+
+
 def arrange_tried(done, label: str) -> bool:
-    """Not planned again in this arrange: a move that failed, one done 3 times, or one that starts with the same
+    """Not planned again in this arrange: a move that failed, one done 3 times (`_same_move`), or one that starts with the same
     clamp of the same object as a move that failed since the last move that worked (2026-12-10, arrange_robot_1 on the
     robot: three pan slides, each a new label, each blocked at the same grasp, "lowering onto slot"; the scene had not
     changed, the mock had predicted all three to work). `done`: [(label, worked)]."""
-    if (label, False) in done or sum(l == label for l, _ in done) >= 3:
+    if (label, False) in done or sum(_same_move(l, label) for l, _ in done) >= 3:
         return True
     head = label.removeprefix("arrange: ").split()[:2]
     if len(head) < 2 or head[0] not in CLAMP_VERBS or head[1] not in ("pan", "slot", "cube_blue", "cube_white"):  # the
@@ -2429,6 +2447,10 @@ def arrange_tried(done, label: str) -> bool:
 assert arrange_tried([("arrange: sliding pan 33 mm", False)], "arrange: sliding pan 25 mm at 135 deg")
 assert not arrange_tried([("arrange: sliding pan 33 mm", False), ("arrange: pushing slot 9 mm", True)], "arrange: sliding pan 25 mm")
 assert not arrange_tried([("arrange: pushing slot 9 mm", False)], "arrange: pushing slot 12 mm")
+assert arrange_tried([(f"arrange: pushing cube_blue {mm} mm at {deg} deg (place)", True) for mm, deg in ((6, -112), (6, -111), (5, -113))],
+                     "arrange: pushing cube_blue 6 mm at -114 deg (place)")
+assert not arrange_tried([("arrange: pushing cube_blue 60 mm at 90 deg (place)", True)] * 2 + [("arrange: pushing cube_blue 30 mm at 90 deg (place)", True)],
+                         "arrange: pushing cube_blue 60 mm at 90 deg (place)")
 
 
 def step_wait(u, delta) -> float:

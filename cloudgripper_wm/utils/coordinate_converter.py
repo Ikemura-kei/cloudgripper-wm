@@ -1,7 +1,23 @@
 import yaml
 import numpy as np
 from sklearn.preprocessing import PolynomialFeatures
-from sklearn.linear_model import LinearRegression
+
+class _FullRankFit:
+    """y as a polynomial of x by least squares at full rank, x scaled to -1..1 for the fit (numpy's Polynomial.fit).
+    `predict` takes PolynomialFeatures' rows, as LinearRegression did (column 1 is x itself).
+    Not sklearn's LinearRegression: in pixel units the degree-4 design matrix has singular values down to 5e-11 of
+    the largest, and scikit-learn 1.9 solves with cond=tol (1e-6), which keeps 2 of the 4: a different curve, 3 to 7 mm
+    off away from the image centre (4 mm rms on the calibration points themselves). 2026-12-16: the eval's script
+    environment had resolved to 1.9.1 on 2026-12-13 (every other one to 1.7.2, which solved at full rank), so every
+    object in the eval was placed up to 7 mm from where it lay: pushes that stopped at the cube, tips that came down
+    on the pan. The same curve as 1.7.2's on every pixel (tests/test_coordinate_converter.py)."""
+
+    def __init__(self, x, y, degree):
+        self.poly = np.polynomial.Polynomial.fit(np.ravel(x).astype(float), np.ravel(y).astype(float), degree)
+
+    def predict(self, x_poly):
+        return self.poly(np.asarray(x_poly, float)[:, 1])[:, None]
+
 
 class CoordinateConverter:
     def __init__(self, filepath):
@@ -55,8 +71,13 @@ class CoordinateConverter:
 
     def _polynomial_regression(self, x, y, degree=4):
         poly_features = PolynomialFeatures(degree=degree)
-        x_poly = poly_features.fit_transform(x)
-        model = LinearRegression().fit(x_poly, y)
+        poly_features.fit(x)
+        model = _FullRankFit(x, y, degree)
+        # a fit that misses its own calibration points is not used (see _FullRankFit); the forward fits are in
+        # robot units (a 0-1 range, 140 mm), the inverse ones in pixels (about 2 a mm)
+        rms = float(np.sqrt(np.mean((model.predict(poly_features.transform(x)) - y) ** 2)))
+        if rms > (0.01 if np.abs(y).max() <= 2 else 3.0):
+            raise RuntimeError(f"camera-to-robot fit misses its calibration points (rms {rms:.4g}): not used")
         return {"poly_features": poly_features, "model": model}
 
     def px_py_to_x_y(self, px, py):
