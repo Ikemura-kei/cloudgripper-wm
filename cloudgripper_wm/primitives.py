@@ -65,6 +65,11 @@ PAN_OFFSET_MM = (1.5, 3.0)  # round-part clamp off its centre (Kei, 2026-11-30, 
 PAN_HANDLE_OPEN = (0.6,)  # ... with the usual opening first, then this (21.8 mm between tip centres; 0.55 dropped for GRIP_LEVELS; the 8 mm
                    # handle needs about 18). The pan 8.5 mm from the frame (play_1 episodes 9-10): at the usual opening
                    # the frame-side tip came down on the frame. At 7 mm (episode 11) nothing fits: a person
+PAN_ROUND_CLAMP = False  # the pan clamped by its round part (`slide`, `turn`): off. 2026-12-16 eval (bank_a blue_onto_pan
+# kNN ep 18, setup): with the rope against the pan every centred clamp was refused, a chord clamp 3 mm off the centre
+# passed with a tip 1.5 mm (LOWER_MM) from where the handle joins, and that tip came down on the pan (Kei saw it; the
+# descent does not judge the grasped object: its outline swells under the gripper). 2.3 mm a side on the round part is
+# less than the tips' placing error; the handle leaves 7 mm a side. True: as before (prim_26)
 ROOM_PUSH_MM = 25.0  # making room: how far an object in the way is pushed (also half that) or the rope dragged
 ARRANGE_ACTIONS = 30  # arrange: actions, each followed by a look, before what is left is reported (20 until 2026-12-10: a stiff
 # rope turned 60 deg takes ~5 drags)
@@ -1456,8 +1461,8 @@ class Primitives:
             # round part, for a clamp only (it does not lift, prim_27): a fan of directions off the handle (along it,
             # a tip lands on the handle); the filter picks
             fan = [1 / 2, 3 / 8, -3 / 8, 1 / 4, -1 / 4, 1 / 8, -1 / 8] + ([] if u is not None else [0])
-            spots += [] if lift else [(disc, a + t, WIDE_OPEN) for t in np.pi * np.array(fan)]
-            spots += [] if lift else [(disc + h * cf.MM * np.array([-np.sin(t), np.cos(t)]), t, WIDE_OPEN)
+            spots += [] if lift or not PAN_ROUND_CLAMP else [(disc, a + t, WIDE_OPEN) for t in np.pi * np.array(fan)]
+            spots += [] if lift or not PAN_ROUND_CLAMP else [(disc + h * cf.MM * np.array([-np.sin(t), np.cos(t)]), t, WIDE_OPEN)
                                       for h in (k * sg for k in PAN_OFFSET_MM for sg in (1, -1)) for t in a + np.arange(0, np.pi, np.pi / 18)]
         elif name == "slot":  # across its 15 mm width, on one of its walls (the middle is only the 5 mm base under the
             # notch); then by the end: the tips along its length on a wall, one in the notch (Kei, 2026-12-11: only the

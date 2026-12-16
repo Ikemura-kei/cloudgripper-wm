@@ -227,15 +227,20 @@ def test_pan_is_carried_by_its_handle(prim):
     assert ("slide pan: slide", False) in prim.log and not any(l.startswith("place") for l, _ in prim.log)
 
 
-def test_pan_by_its_round_part(prim):
+def test_pan_by_its_round_part(prim, monkeypatch):
     """Handle over the high-x frame (prim_26): no handle spot fits. A lifting grasp gives up without moving (the round
-    part does not lift, prim_27); a clamp takes the round part with the gripper opened to WIDE_OPEN, and the cell's
-    range is back to the usual open afterwards."""
+    part does not lift, prim_27). With PAN_ROUND_CLAMP a clamp takes the round part with the gripper opened to
+    WIDE_OPEN, and the cell's range is back to the usual open afterwards; without it (the default since the 2026-12-16
+    eval: a tip came down on the pan) the clamp gives up without moving too."""
+    import cloudgripper_wm.primitives as P
     x1, u = cf.GLASS[2], prim.env.unwrapped
     prim.scene.update(pan=_pan(x1 - (15 - 3.4) * cf.MM, 0.5))  # round part's centre 15 mm from the frame
     prim.goto("test: start", x=0.4)
     before = u._target_pos.copy()
     assert not prim.grasp("pan", make_room=False) and np.allclose(u._target_pos, before)
+    assert not P.PAN_ROUND_CLAMP and all(g != WIDE_OPEN for _, _, g in prim._grasp_spots("pan", prim.env.states["pan"], lift=False))
+    assert not prim.grasp("pan", lift=False, make_room=False) and np.allclose(u._target_pos, before)
+    monkeypatch.setattr(P, "PAN_ROUND_CLAMP", True)
     grips, step = [], prim.env.step
     prim.env.step = lambda a: (grips.append(float(u._target_pos[4] + a[4])), step(a))[1]
     assert prim.grasp("pan", lift=False) and prim.env.held == ["pan"] and u._target_pos[2] == 0.0
@@ -555,10 +560,11 @@ def test_random_primitive(prim):
     assert not any(k == "push" and a[0] == "slot" and a[1][0] < -0.3 for k, a in (prim.random_primitive(rng) for _ in range(60)))
 
 
-def test_slide_let_go_blocked_goes_back(prim):
+def test_slide_let_go_blocked_goes_back(prim, monkeypatch):
     """2026-12-12 (demos_3 roomy rearrange ep 30): the let-go after a slide was blocked, the arm went up with the slot
     clamped and dropped it onto its side. Now the object is carried back to where it was clamped and let go there,
     and the arm never rises while it is clamped."""
+    monkeypatch.setattr("cloudgripper_wm.primitives.PAN_ROUND_CLAMP", True)  # the round-part clamp, off by default since 2026-12-16
     x1, u = cf.GLASS[2], prim.env.unwrapped
     prim.scene.update(pan=_pan(x1 - (15 - 3.4) * cf.MM, 0.5))
     prim.goto("test: start", x=0.4)
@@ -581,9 +587,10 @@ def test_slide_let_go_blocked_goes_back(prim):
     assert up[2] == 1.0 and prim.env.held == []
 
 
-def test_slide_and_the_pan_at_the_frame(prim):
+def test_slide_and_the_pan_at_the_frame(prim, monkeypatch):
     """slide: clamp at the bottom, move along the glass, let go, up. The reset slides a pan it can neither carry nor
     push (prim_27: the round part did not lift) out from the frame first."""
+    monkeypatch.setattr("cloudgripper_wm.primitives.PAN_ROUND_CLAMP", True)  # the round-part clamp, off by default since 2026-12-16
     x1, u = cf.GLASS[2], prim.env.unwrapped
     prim.scene.update(pan=_pan(x1 - (15 - 3.4) * cf.MM, 0.5))
     prim.goto("test: start", x=0.4)
@@ -658,10 +665,11 @@ def test_free_the_pan(prim):
     assert slides and all(a[0] == "pan" and a[1][1] * a[2] > 6 for a in slides)
 
 
-def test_reset_replay():
+def test_reset_replay(monkeypatch):
     """The reset on scenes saved on the robot (tests/data/reset_scenes, scripts/debug/reset_replay.py): every one is
     made fit, each with moves the filter allows as the scene is then (Kei, 2026-11-30: the reset must work by itself). play_1 episodes 9-11 and prim_31: the pan 6.5 to 10 mm from the frame, the slot and
     the blue cube against it; prim_28: the pan at the frame."""
+    monkeypatch.setattr("cloudgripper_wm.primitives.PAN_ROUND_CLAMP", True)  # the round-part clamp, off by default since 2026-12-16
     import importlib.util
     from pathlib import Path
     here = Path(__file__).parent
