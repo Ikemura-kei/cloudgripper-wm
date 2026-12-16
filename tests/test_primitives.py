@@ -1182,3 +1182,14 @@ def test_tipped_slot_stops_everything(prim):
     assert TIPPED in prim.scene_check()
     n = len(prim.log)
     assert TIPPED in prim.reset_objects() and not [l for l, _ in prim.log[n:] if not l.startswith("scene check")]
+
+
+def test_slot_width_grasp_never_at_the_usual_opening():
+    """2026-12-16 eval: at 0.825 a tip came down on the slot's wall and flipped it. Across its width the slot is taken
+    wide open first, then at 0.9; then by its end."""
+    from types import SimpleNamespace
+    from cloudgripper_wm import primitives as P
+    fake = SimpleNamespace(open=0.825)
+    grips = [g for _, _, g in P.Primitives._grasp_spots(fake, "slot", _obj(0.5, 0.5, 25.5, 16, 15))]
+    assert 0.825 not in grips and grips[0] == P.WIDE_OPEN
+    assert grips.index(P.SLOT_WALL_OPEN) > grips.index(P.WIDE_OPEN) and grips[-1] == P.SLOT_END_OPEN

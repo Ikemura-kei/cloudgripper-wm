@@ -53,7 +53,7 @@ EDGE_SHIFT_MM = 2.0        # grasping a cube that lies against the frame: the ti
 GRIP_LEVELS = (0.1, 0.45, 0.6, 0.825, 1.0)  # the only gripper commands (Kei, 2026-12-03): closed, rope grasp,
                            # rope fallback and pan handle, open, wide clamp; the training data stores the level index
 WIDE_OPEN = 1.0            # widest gripper command: 29.7 mm between tip centres, 24.7 mm between the tips (2026-11-27);
-                           # for the pan's 20 mm round part, and the slot across its width after SLOT_WALL_OPEN (Kei, 2026-12-14);
+                           # for the pan's 20 mm round part, and the slot across its width first (2026-12-16; before SLOT_WALL_OPEN);
                            # the cell's range stays at 0.825 for everything else
 PAN_HANDLE_MM = (15.5, 13.0, 11.0, 17.0)  # centre of the pan's round part to where the handle is held, tried in this order; Pan.stl: handle from 10 to 21 mm out
 PAN_OFFSET_MM = (1.5, 3.0)  # round-part clamp off its centre (Kei, 2026-11-30, assets/pan_grasp.png): the chord
@@ -172,7 +172,7 @@ NOTCH_PUSH_TRIES = 2       # pushes while the cube is still seen in the notch af
 NOTCH_PUSH_GAP_MM = 4.0    # ... and it comes down this far from the slot's side (2 mm was refused in prim_17: the tracked
                            # outline is about 1 mm larger than the slot, and the filter adds LOWER_MM)
 SLOT_WALL_MM = 9.75        # centre of either 6 mm wall from the slot's centre, along its length (where it is grasped)
-SLOT_WALL_OPEN = 0.9        # slot across its width, after the usual opening (Kei, 2026-12-14: mid-open, not the widest):
+SLOT_WALL_OPEN = 0.9        # slot across its width, after WIDE_OPEN (2026-12-16; Kei, 2026-12-14: mid-open, not the widest):
                            # 28.7 mm between tip centres, ~1.9 mm clear of the ~20 mm tracked outline; a clamp opening
                            # only, not in GRIP_LEVELS (play and coverage draw from those)
 SLOT_END_OPEN = 0.6        # the end grasp (Kei, 2026-12-11): tips along the slot's length centred on a wall, one in the
@@ -1419,7 +1419,10 @@ class Primitives:
             # grasp's notch tip (3.1 mm from the far wall) landed on the wall (DP trial, 2026-12-14)
             a = _rect_angle(s.footprint_xy)[0]
             ks = [along_mm] if along_mm is not None else [SLOT_WALL_MM, -SLOT_WALL_MM]
-            spots = [(c + k * cf.MM * np.array([np.cos(a), np.sin(a)]), th, g) for th, g in ((a + np.pi / 2, self.open), (a + np.pi / 2, SLOT_WALL_OPEN), (a + np.pi / 2, WIDE_OPEN), (a, SLOT_END_OPEN)) for k in ks]
+            # Never at the usual 0.825 (Kei, 2026-12-16 eval, roomy blue_onto_pan ep 1: ~3.75 mm a side of the real 15 mm
+            # slot; a tip came down on its wall on the way down and flipped it onto its side): wide open first (~4.9 mm a
+            # side), then 0.9; over 256 saved eval scenes the end grasp is then picked in 30 (27 before)
+            spots = [(c + k * cf.MM * np.array([np.cos(a), np.sin(a)]), th, g) for th, g in ((a + np.pi / 2, WIDE_OPEN), (a + np.pi / 2, SLOT_WALL_OPEN), (a, SLOT_END_OPEN)) for k in ks]
         else:
             # Near the frame the tips go along it: the open tips reach 16 mm either way and would be over the frame
             # otherwise. Right against it they also go EDGE_SHIFT_MM towards the glass (the wide side of a tip would
