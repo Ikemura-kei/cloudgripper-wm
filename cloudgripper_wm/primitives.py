@@ -100,6 +100,8 @@ ROPE_DEG_MM = 1.0  # rope_off_mm: a degree of turn counts as this many mm
 ROPE_ELONG = 1.5  # rope_off_mm: the turn is judged only when both outlines are this elongated (long over short spread)
 TURN_STEP = 0.08  # turn: rotation command per step while clamped (~15 deg), the tips' midpoint held where it is
 TURN_CLEAR_MM = 3.0  # turn: the turned outline stays this far from every other object's (and EDGE_MM from the frame)
+TURN_SKEW_DEG = 12.0  # turn: a clamp from the other end of the gripper's range may be this far off square (the range's gap is 9 deg;
+# on the pan's handle the tips' far corners come 1 mm nearer it, of 7 mm a side)
 # Clamped turns load the rotation servo (robot20's broke on 2026-12-14 in bank_a rearrange pan turns, one turned back
 # while clamped after a blocked let-go; Kei, 2026-12-15: the robot must not break again, the collision filter stays as
 # it is). The servo's current reading cannot tell (flat in stalls), so the cameras do:
@@ -1641,9 +1643,27 @@ class Primitives:
             ths = [th for c, th, g in self._grasp_spots(name, s, lift=False) if self._lower(c, th, g).allowed]
             share = lambda d: max((min(room_for(th, d), abs(np.radians(d))) / abs(np.radians(d)) for th in ths), default=0.0)
             deg = max((deg, deg - 180.0 * np.sign(deg)), key=share)
+        # The range ends short of a half turn (robot20: 171 deg, ROT_LAG_DEG), so a clamp whose axis is at its end in the
+        # turn's direction has no fresh clamp "from the other end": that end is the gap's width away. Then the clamp is
+        # made from the other end all the same, up to TURN_SKEW_DEG off square: closing squares the object up to the
+        # tips, in the turn's direction, and the turn goes on from there (2026-12-16 eval, roomy white_into_slot: the
+        # pan on its place 80 deg off, handle clamp at 156 deg; one turn of 15 deg, then "no turn left" in every
+        # arrange, three setups lost and the placed objects moved about in detours)
+        skew, alt = 0.0, None
+        if s is not None and name != "slot" and abs(deg) > 1:  # the slot has its other way round (above) and is not clamped askew
+            spots, want = self._grasp_spots(name, s, lift=False), abs(np.radians(deg))
+            have = max((min(room_for(th, deg), want) for c, th, g in spots if self._lower(c, th, g).allowed), default=0.0)
+            end = float(cf.turned(0.0)) if deg > 0 else top  # where the range starts for this turn
+            off = lambda th: abs((th - end + np.pi / 2) % np.pi - np.pi / 2)  # that clamp's angle off square
+            for c, th, g in spots if have < want - np.radians(1) else []:
+                if np.radians(1) <= off(th) <= min(np.radians(TURN_SKEW_DEG), want) and self._lower(c, end, g).allowed:
+                    skew, alt = float(np.sign(deg) * off(th)), (c, end, g)
+                    print(f"turn {name}: clamped from the other end of the gripper's range, {np.degrees(off(th)):.0f} deg off square", flush=True)
+                    deg -= float(np.degrees(skew))  # the squaring-up is part of the turn
+                    break
         deg = turn_command(name, deg)  # the object overshoots the gripper's turn (TURN_OVER)
         room = lambda th: room_for(th, deg)
-        if s is None or not self.grasp(name, lift=False, prefer=lambda th: -min(room(th), abs(np.radians(deg)))):
+        if s is None or not self.grasp(name, lift=False, prefer=lambda th: -min(room(th), abs(np.radians(deg))), spot=alt):
             return False
         pose = np.asarray(self.u._target_pos, float)
         th0 = float(cf.turned(pose[3]))
@@ -1654,7 +1674,7 @@ class Primitives:
         t = float(cf.turned(rot1)) - th0
         R = lambda a: np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
         o = np.asarray(s.footprint_xy, float).mean(0)  # about its own centre: the tips carry it round on an arc
-        moved = (np.asarray(s.footprint_xy, float) - o) @ R(turn_result(name, t)).T + o
+        moved = (np.asarray(s.footprint_xy, float) - o) @ R(turn_result(name, t) + skew).T + o
         why = "the frame" if self._edge_mm(name, SimpleNamespace(footprint_xy=moved)) < EDGE_MM else \
             next((n for n, o in self.env.states.items() if n not in (name, "rope") and getattr(o, "footprint_xy", None) is not None
                   and _gap_mm(moved, np.asarray(o.footprint_xy)) < TURN_CLEAR_MM), None)  # the rope is soft: pushed aside

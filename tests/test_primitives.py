@@ -1246,3 +1246,44 @@ def test_slot_given_up_goes_to_a_free_spot_and_is_never_dropped(prim):
             assert prim.env.unwrapped._target_pos[2] == 1.0
             del prim._free_spots
     prim.env.held.clear()  # the fixture's teardown
+
+
+def test_pan_turns_on_from_the_end_of_the_gripper_range():
+    """A pan whose handle clamp sits where the gripper's range ends (robot20: 171 deg, 9 short of a half turn) is
+    turned on by a clamp from the range's other end, up to TURN_SKEW_DEG off square (2026-12-16 eval, roomy
+    white_into_slot: pan on its place 80 deg off, clamp axis 156 deg; one 15 deg turn, then "no turn left" for good)."""
+    import importlib.util
+    from cloudgripper_wm import primitives as P
+    here = Path(__file__).parent / "data/arrange"
+    spec = importlib.util.spec_from_file_location("reset_replay", here.parents[1].parent / "scripts/debug/reset_replay.py")
+    rr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rr)
+    scene = rr.load_scene(here / "target_spread.npz")
+    R = lambda d: np.array([[np.cos(np.radians(d)), -np.sin(np.radians(d))], [np.sin(np.radians(d)), np.cos(np.radians(d))]])
+    top = 180 + float(np.interp(1.0, *zip(*cf.CELL20["ROT_LAG_DEG"])))
+    assert top < 175, top  # the short range this is about
+    for sign in (1, -1):  # turned on past the top of the range, and back past its bottom
+        fp = np.asarray(scene["pan"].footprint_xy, float)
+        o = fp.mean(0)
+        _, u = P._pan_handle(fp)
+        axis = (np.degrees(np.arctan2(u[1], u[0])) + 90) % 180  # the handle clamp's gripper axis
+        scene["pan"].footprint_xy = before = (fp - o) @ R((top if sign > 0 else 0.0) - axis).T + o  # the clamp at the range's end
+        tracker = SimpleNamespace(start=lambda b, t: scene, step=lambda b, t: scene, refresh=lambda b, t: scene)
+        keep = {k: getattr(cf, k) for k in list(cf.CELL20) + ["_FRAME"]}
+        RobotPool.configure(["robot20"])
+        env = FilteredCloudGripperWrapper(CloudGripperEnv(use_mock=True, dwell_time=0, reset_dwell_time=0, max_delta=PLAY_MAX_DELTA), tracker=tracker)
+        try:
+            env.reset()
+            p = P.Primitives(env)
+            rr.follow(p, scene)
+            for _ in range(3):  # as arrange: what is left of the turn again (the handle's angle is read to a few deg,
+                # so the first may be the last few deg of the range, clamped square)
+                got = P.turn_error_deg(before, scene["pan"].footprint_xy)
+                if sign * got < 30:
+                    p.turn("pan", sign * 45.0 - got)
+                    p.goto("look", z=1.0)
+            assert 30 < sign * got < 60, got
+        finally:
+            env.close()
+            for k, v in keep.items():
+                setattr(cf, k, v)
