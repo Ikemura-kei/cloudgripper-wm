@@ -648,7 +648,7 @@ class Primitives:
             others = [np.asarray(o.footprint_xy) for n, o in self.env.states.items() if n != held and getattr(o, "footprint_xy", None) is not None]
             spot = next((p for p in self._free_spots(others) if self._lets_down(p, rot)), None)
             if spot is not None and self.env.held:
-                if self.goto(f"{name}: given up, to a free spot", x=float(spot[0]), y=float(spot[1])) and \
+                if self.goto(f"{name}: given up, to a free spot", **self._cmd(spot, rot)) and \
                         self.goto(f"{name}: given up, down", z=getattr(self, "_grasp_z", 0.0)) and self._let_go(f"{name}: given up"):
                     self.goto(f"{name}: given up, up", z=1.0)
                     return
