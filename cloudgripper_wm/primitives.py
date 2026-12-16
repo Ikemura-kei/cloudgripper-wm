@@ -1622,6 +1622,7 @@ class Primitives:
         got = turn_error_deg(before, s.footprint_xy)  # the turn that brings the outline before onto the one now
         if name == "slot":
             got = (got + 90) % 180 - 90  # the same turned 180 deg
+            want_deg = (want_deg + 90) % 180 - 90  # so is the plan (2026-12-16 eval: -150 planned, 40 seen = followed)
         if abs(got) >= TURN_FOLLOW_SHARE * abs(want_deg) and np.sign(got) == np.sign(want_deg):
             self.turn_misses = 0
             return

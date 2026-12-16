@@ -1138,6 +1138,10 @@ def test_turn_followed_counts_misses():
     assert fake.turn_misses == 1 and fake.surprise is None
     P.Primitives._turn_followed(fake, "pan", sq, -40.0)
     assert fake.turn_misses == 2 and "did not follow" in fake.surprise
+    fake.turn_misses, fake.surprise = 0, None  # the slot is the same turned 180 deg: -150 planned, +40 seen followed
+    now["fp"] = rot(sq, 40)
+    P.Primitives._turn_followed(fake, "slot", sq, -150.0)
+    assert fake.turn_misses == 0 and fake.surprise is None
 
 
 def test_push_never_shoves_the_slot(prim):

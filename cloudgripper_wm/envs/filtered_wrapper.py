@@ -102,7 +102,13 @@ class FilteredCloudGripperWrapper(gym.Wrapper):
             obs, info = {"state": state}, {**info, "pixels_base": base}
         self.held = []
         self._see(start=True)
-        lost = [n for n, s in self.states.items() if s.status == "unaccounted"]
+        for _ in range(2):  # fresh pictures (2026-12-16 eval: the white cube in plain view was missed at the park,
+            if not any(s.status == "unaccounted" for s in self.states.values()):  # three resets in a row)
+                break
+            time.sleep(1.0)
+            u._observe()
+            self._see(start=True)
+        lost =[n for n, s in self.states.items() if s.status == "unaccounted"]
         if lost:
             print(f"[{self._name}] filter: {', '.join(lost)} not found at reset; every move is blocked until they are")
         return obs, info
