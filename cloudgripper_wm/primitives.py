@@ -86,12 +86,16 @@ ARRANGE_TURN_DEG = 15.0  # arrange: the slot and the pan also turned to within t
 # angles for these two only; the cubes' do not matter)
 ARRANGE_ROPE_MM = 15.0  # arrange: the rope's touch-ups and turns aim within this of its place (`rope_off_mm`); placed is `rope_placed`
 ROPE_IOU_GROW_MM = 5.0  # rope_fit: both outlines grown this much before the IoU (8 mm wide: a 5 mm shift halves the plain IoU)
-ROPE_PLACE_MM = 15.0    # rope_placed: within this of the pose where it overlaps its place best (Kei: roughly placed) ...
-ROPE_PLACE_DEG = 15.0   # ... and turned within this (10/8 arranged 51 of all67 against 58, 2026-12-10; arrange_robot_3's
+ROPE_PLACE_MM = 25.0    # rope_placed: within this of the pose where it overlaps its place best (Kei: roughly placed) ...
+ROPE_PLACE_DEG = 25.0   # ... and turned within this (10/8 arranged 51 of all67 against 58, 2026-12-10; arrange_robot_3's
 # rope, "a bit off" (Kei), was 2 mm / 5 deg from its best pose within the frame: its bend differs, not its pose)
+# 15 mm / 15 deg / 30 mm until the 2026-12-16 eval (Kei: loosen the rope): on the robot the rope lands differently than in
+# the mock, 50 of the day's 143 arrange moves were on the rope, and each rope carry put the pan out of place again
+# (bank_a blue_onto_pan kNN ep 18: 7 moves on a nearly arranged scene). Mock bench, 12 bank_a scenes to roomy: 11
+# arranged in 129 moves (33 on the rope), against 10 in 162 (42)
 ROPE_FIT_WALL_MM = 1.5  # rope_fit: poses reach at most this beyond the glass's edge (mock_scene.ROPE_WALL_MM: the frame
 # stops it; diag_1 episode 91's best overlap lay 9 mm past it, never reached)
-ROPE_PLACE_MAX_MM = 30.0  # rope_placed: never placed farther than this (`rope_off_mm`; also spares the fit's cost)
+ROPE_PLACE_MAX_MM = 40.0  # rope_placed: never placed farther than this (`rope_off_mm`; also spares the fit's cost)
 ROPE_DEG_MM = 1.0  # rope_off_mm: a degree of turn counts as this many mm
 ROPE_ELONG = 1.5  # rope_off_mm: the turn is judged only when both outlines are this elongated (long over short spread)
 TURN_STEP = 0.08  # turn: rotation command per step while clamped (~15 deg), the tips' midpoint held where it is

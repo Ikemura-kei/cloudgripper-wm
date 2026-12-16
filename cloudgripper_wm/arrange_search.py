@@ -312,7 +312,8 @@ POLISH_DEG = 8.0  # ... or the slot / pan turned more than this, gets one move r
 POLISH_RIGID = ("cube_white", "cube_blue")  # the rigid objects polished: a slot or pan slide or push turns it and takes
 # neighbours along on the robot (demos_1, 2026-12-11: a pan polish took the arranged scene apart again; Kei asked for
 # the cubes right on their places and the rope's overlap)
-POLISH_ROPE = 4.0  # ... and the rope farther than this (mm, or deg) from its best reachable pose (`rope_fit`) one lifted carry there
+POLISH_ROPE = 25.0  # ... and the rope farther than this (mm, or deg) from its best reachable pose (`rope_fit`) one lifted carry there
+# (4 until 2026-12-16: as ROPE_PLACE_MM now, so a placed rope is not carried again; rope carries knocked the pan on the robot)
 
 
 def _rope_errs(S, T):
