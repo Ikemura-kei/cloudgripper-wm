@@ -1193,3 +1193,29 @@ def test_slot_width_grasp_never_at_the_usual_opening():
     grips = [g for _, _, g in P.Primitives._grasp_spots(fake, "slot", _obj(0.5, 0.5, 25.5, 16, 15))]
     assert 0.825 not in grips and grips[0] == P.WIDE_OPEN
     assert grips.index(P.SLOT_WALL_OPEN) > grips.index(P.WIDE_OPEN) and grips[-1] == P.SLOT_END_OPEN
+
+
+def test_slot_given_up_goes_to_a_free_spot_and_is_never_dropped(prim):
+    """2026-12-16 eval: the rope dragged under the slot blocked its lowering at the place and where it was taken, and
+    the give-up dropped it from the top height onto its side. Now it is put down at a free spot; with none, it stays
+    held at the top and `surprise` asks for a person."""
+    for free in (True, False):
+        prim.env.held.clear()
+        prim.surprise = None
+        prim.scene.clear()
+        prim.scene.update(slot=_obj(0.35, 0.4, 25.5, 16, 15), pan=_obj(0.6, 0.6, 30, 7, 30))
+        assert prim.grasp("slot") and prim.env.held == ["slot"]
+        prim.scene["cube_blue"] = _obj(0.35, 0.4, 12, 10)  # where it was taken: blocked there too
+        if not free:
+            prim._free_spots = lambda others: iter(())
+        prim.log.clear()
+        assert not prim.place((0.6, 0.6))  # over the pan: the lowering is blocked
+        labels = [l for l, _ in prim.log]
+        assert not any("dropping" in l for l in labels), labels
+        if free:
+            assert "place: given up, to a free spot" in labels and prim.env.held == [] and prim.surprise is None
+        else:
+            assert prim.env.held == ["slot"] and "a person" in prim.surprise
+            assert prim.env.unwrapped._target_pos[2] == 1.0
+            del prim._free_spots
+    prim.env.held.clear()  # the fixture's teardown

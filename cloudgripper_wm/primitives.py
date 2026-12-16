@@ -17,7 +17,8 @@ Positions are read once, when the primitive starts, from `env.states`.
 
 Written for cell 20 and its five objects. ponytail, all of it untested on the robot as of 2026-11-25:
 - heights, approach distance and waiting times below are first guesses to tune in supervised runs;
-- a primitive given up while holding an object drops it from the top height;
+- a primitive given up while holding an object puts it back or at a free spot; failing that a cube is dropped from
+  the top height, the slot kept held for a person;
 - taking a cube or the rope out of the slot, and the rope into the slot, are not written yet.
 """
 from __future__ import annotations
@@ -628,8 +629,10 @@ class Primitives:
     def _give_up(self, name: str) -> None:
         """Arm to the top height, empty-handed. What is held at the bottom is let go where it is (it rests on the
         glass); what is held higher up is put back where it was picked up (that spot was free), after the drop check;
-        only if the filter refuses that is it dropped from the top height. prim_28: a cube given up over the pan was
-        dropped onto it from the top height."""
+        refused there, at the first free spot the filter lets it down at (`_free_spots`); only then is a cube dropped
+        from the top height. prim_28: a cube given up over the pan was dropped onto it from the top height. The slot is
+        never dropped (2026-12-16 eval: the rope dragged under it on an end-grasp carry blocked both lowerings, and
+        dropped from the top it landed on its side): it stays held at the top, `surprise` set, for a person."""
         if self.env.held and self.u._target_pos[2] < 0.5:
             self._let_go(f"{name}: given up")
         self.goto(f"{name}: given up, raising", z=1.0)
@@ -641,7 +644,19 @@ class Primitives:
                 self.goto(f"{name}: given up, up", z=1.0)
                 return
             self.goto(f"{name}: given up, raising", z=1.0)
-        if self.env.held:
+            rot, held = float(self.u._target_pos[3]), self.env.held[0]
+            others = [np.asarray(o.footprint_xy) for n, o in self.env.states.items() if n != held and getattr(o, "footprint_xy", None) is not None]
+            spot = next((p for p in self._free_spots(others) if self._lets_down(p, rot)), None)
+            if spot is not None and self.env.held:
+                if self.goto(f"{name}: given up, to a free spot", x=float(spot[0]), y=float(spot[1])) and \
+                        self.goto(f"{name}: given up, down", z=getattr(self, "_grasp_z", 0.0)) and self._let_go(f"{name}: given up"):
+                    self.goto(f"{name}: given up, up", z=1.0)
+                    return
+                self.goto(f"{name}: given up, raising", z=1.0)
+        if self.env.held and "slot" in self.env.held:
+            self.surprise = "slot: held at the top, no place to put it down (never dropped): a person"
+            print(f"{name}: {self.surprise}", flush=True)
+        elif self.env.held:
             self.goto(f"{name}: given up, dropping {', '.join(self.env.held)}", grip=self.open)
 
     def _reclose(self, name: str) -> bool:
@@ -1058,11 +1073,15 @@ class Primitives:
         place itself is asked of the filter), or None: no free place."""
         others = [np.asarray(s.footprint_xy) for n, s in self.env.states.items() if n != name and getattr(s, "footprint_xy", None) is not None]
         others += list(avoid)  # arrange: the other objects' places too
+        return next(self._free_spots(others), None)
+
+    def _free_spots(self, others):
+        """`_free_spot`'s candidates in order: rings about CENTRE, FREE_MM clear of `others` (outlines), then FREE_MIN_MM."""
         x0, y0, x1, y1 = cf.GLASS
         m = (EDGE_MM + 10) * cf.MM
         ring = [np.array(CENTRE) + r * np.array([np.cos(t), np.sin(t)]) for r in (0, 0.07, 0.14, 0.21, 0.28, 0.35) for t in np.arange(0, 2 * np.pi, np.pi / 8)]
         ring = [p for p in ring if x0 + m < p[0] < x1 - m and y0 + m < p[1] < y1 - m]
-        return next((p for mm in (FREE_MM, FREE_MIN_MM) for p in ring if _clear_of(p, others, mm)), None)
+        return (p for mm in (FREE_MM, FREE_MIN_MM) for p in ring if _clear_of(p, others, mm))
 
     def reset_objects(self) -> list[str]:
         """Make the scene fit for play (Kei, 2026-11-27: with as little moving as possible; 2026-11-30: automatic for
@@ -1113,6 +1132,8 @@ class Primitives:
                     self._turn_pending = None
                 if self.turn_misses >= TURN_MISSES:  # the rotation may be faulty: nothing more until the self-check
                     return [f"stopped: {self.surprise}"]
+                if self.env.held:  # a give-up that kept the slot (never dropped): nothing more, a person
+                    return [f"stopped: {self.surprise or 'holding ' + ', '.join(self.env.held)}"]
                 problems = self._arrange_look(first=i == 0)
                 if any(p.startswith("could not park") for p in problems) or TIPPED in problems:
                     return problems
