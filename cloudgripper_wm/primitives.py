@@ -1576,7 +1576,17 @@ class Primitives:
         if ok and before is not None and after is not None:
             print(f"grasp {name}: rose {before[1] - after[1]:.0f} px in the top view (needs {LIFT_RISE_PX})", flush=True)
         if ok and before is not None and after is not None and before[1] - after[1] < LIFT_RISE_PX:
-            if self._follows(name, f"grasp {name}"):
+            follows = self._follows(name, f"grasp {name}")
+            if name == "slot" and follows is not False:
+                # eval p3 bank_a g1 (2026-12-19): caught near one end, the slot hung from the tips (rose 28 px against
+                # 77 to 145 clean), moved with the arm and was taken as held; carried hanging, it was set down on its
+                # end and the next carry laid it on its side. Not carried, and not let go up here (it would fall): kept
+                # at the top as `_give_up` keeps it, for a person (arrange and the eval driver stop on a held slot).
+                self._lifted = None
+                self.surprise = f"grasp slot: rose {before[1] - after[1]:.0f} px, hanging from the tips: held at the top, a person"
+                print(self.surprise, flush=True)
+                return False
+            if follows:
                 # 2026-12-16 eval, bank_a: cube_blue's top-view track sat on the slot before it (0-2 px three times);
                 # the lifted cube was let go from the top height and twice bounced onto the frame
                 print(f"grasp {name}: the top view saw no rise ({before[1] - after[1]:.0f} px), but from below it moves with the gripper: held", flush=True)

@@ -343,6 +343,28 @@ def test_slot_is_carried_across_its_width(prim):
     assert abs(u._target_pos[3] - 0.5) < 1e-6 and prim.env.held == []  # tips were separated along y, its width
 
 
+def test_hanging_slot_is_kept_for_a_person(prim):
+    """Eval p3 bank_a g1 (2026-12-19): the slot rose 28 px, moved with the arm (the cube rule took it as held), was
+    carried hanging and tipped. A slot that does not rise is held at the top for a person, not carried, not dropped."""
+    u = prim.env.unwrapped
+    slot = _obj(0.5, 0.5, 25.5, 16, 15)
+    prim.scene.update(slot=slot)
+    a = np.zeros((720, 1280), bool)
+    a[400:440, 600:660] = True
+    slot.mask_top = a  # the top view never sees it rise
+    last = [np.array(u._target_pos[:2], float)]
+
+    def carried(b, t):  # from below it moves with the arm
+        d, last[0] = np.array(u._target_pos[:2], float) - last[0], np.array(u._target_pos[:2], float)
+        if prim.env.held:
+            slot.footprint_xy, slot.xy = slot.footprint_xy + d, np.asarray(slot.xy, float) + d
+        return prim.scene
+    prim.env._tracker.step = carried
+    assert not prim.grasp("slot") and prim.env.held == ["slot"] and "hanging" in prim.surprise
+    assert u._target_pos[2] == 1.0 and not any("opening" in l or "let go" in l for l, _ in prim.log)
+    assert prim.arrange({"slot": dict(status="on_glass", xy=(0.4, 0.5))})[0].startswith("stopped: grasp slot")
+
+
 def test_slot_pushed_where_the_notch_push_fits(prim):
     """No notch push where the slot is (prim_44: pan and rope at both notch ends): the slot, cube and all, is pushed
     to where one fits, the directions towards the glass centre first (Kei, 2026-12-02)."""
