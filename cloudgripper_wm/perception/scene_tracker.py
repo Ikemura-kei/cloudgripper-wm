@@ -565,6 +565,23 @@ class SceneTracker:
                     with self._ctx():
                         self.top.add(name, box=np.float32([x - 3, y - 3, x + w + 3, y + h + 3]))
                     hidden.discard(name)
+                elif area >= 40 and name in hidden:  # only a sliver inside the container's mask (2026-12-22, recall eval:
+                    # the blue cube on the pan's far edge stood against the blue frame, one colour region with it, and the
+                    # pan's mask held 60 px of it; every reset after found nothing, every move blocked): a point prompt
+                    # there, kept only if the mask is one cube, compact and of its colour
+                    with self._ctx():
+                        self.top.add(name, points=np.float32([[x + w / 2, y + h / 2]]))
+                        m = self.top.track()[name]
+                    a = AREA_PX["cube"][1]
+                    ys, xs = np.nonzero(m)
+                    ok = AREA_TOL[0] * a <= m.sum() <= AREA_TOL[1] * a and np.ptp(xs) < 2 * np.ptp(ys) + 2 and np.ptp(ys) < 2 * np.ptp(xs) + 2 \
+                        and m.sum() >= 0.5 * (np.ptp(xs) + 1) * (np.ptp(ys) + 1) \
+                        and _top_cube_name(np.median(top_hsv[m], 0), in_container=True) == name
+                    with self._ctx():
+                        if ok:
+                            hidden.discard(name)
+                        else:
+                            self.top.remove(name)
         with self._ctx():
             self.top.track()
         return self._update()
