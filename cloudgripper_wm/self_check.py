@@ -65,12 +65,15 @@ def _mask(img, hsv_range) -> np.ndarray:
 
 
 def _split(top) -> tuple[np.ndarray, np.ndarray]:
-    """Top view: the gripper's yellow block (the largest yellow piece) and the claw under it."""
+    """Top view: the gripper's yellow block (the highest large yellow piece) and the claw under it."""
     y = _mask(top, YELLOW)
-    n, lab, st, _ = cv2.connectedComponentsWithStats(y.astype(np.uint8))
+    n, lab, st, cen = cv2.connectedComponentsWithStats(y.astype(np.uint8))
     if n < 2:
         return y, y
-    i = 1 + st[1:, 4].argmax()
+    # the highest of the pieces near the largest's size: the block is above the claw in this view. Was the largest:
+    # eval 2026-12-22, rot135, the servo cable's yellow wire joined the claw into a piece larger than the block (a
+    # false stop twice; over 4557 saved check pictures this changes those 6 verdicts only)
+    i = min((j for j in range(1, n) if st[j, 4] >= 0.5 * st[1:, 4].max()), key=lambda j: cen[j][1])
     blk, x, w = lab == i, st[i, 0], st[i, 2]
     claw = cv2.morphologyEx((y & ~blk).astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)) > 0
     claw[:np.where(blk.any(1))[0].max()] = False
