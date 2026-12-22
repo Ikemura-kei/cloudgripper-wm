@@ -192,7 +192,7 @@ def _gen(p, T, tried, g) -> list:
     if g[0] == "stacked":  # a cube pushed off the pan wherever a push fits now (the arrange's own tries stop after two:
         # diag_1 episode 55, 2026-12-10: the rope and the white cube left no landing, and no move made room again)
         return [ap.Move(f"arrange: cube_off_pan {n}", lambda n=n: p.cube_off_pan(n), S, n, "place") for n in ("cube_blue", "cube_white")
-                if n in S and S[n].status == "stacked" and S[n].on == "pan" and sum(l == f"arrange: cube_off_pan {n}" for l, _ in (p._done or [])) < 3
+                if n in S and S[n].status == "stacked" and (S[n].on == "pan" or (S[n].on or "").startswith("cube")) and sum(l == f"arrange: cube_off_pan {n}" for l, _ in (p._done or [])) < 3
                 and not isinstance(p._off_pan_plan(n), str)]
     if g[0] == "rule":
         m = p._arrange_pick(T, tried, _rope_off(S, T))

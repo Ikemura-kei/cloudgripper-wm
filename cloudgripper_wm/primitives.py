@@ -208,6 +208,8 @@ PLAY_WEIGHTS = dict(pick_place=2, cube_into_slot=2, cube_out_of_slot=2, push=1, 
 CUBE_MM = 10.0  # a cube's side
 PAN_DROP_MM = 3.0  # a cube is let go with the tips this far above the pan's top (as SLOT_DROP_MM)
 PAN_PUSH_TIP_MM = 10.0  # pushing a cube off the pan: tips this far up, 3 mm above the 7 mm pan, below the cube's top (17)
+OFF_CUBE_TIP_MM = 13.0  # ... off the other cube (recall's replay set the blue cube on the white one, bank_a 2026-12-22): 3 mm
+                        # above the 10 mm cube under it, below the top one's (20)
 OFF_PAN_MM = 3.0  # ... until the cube's near face is this far past the pan's outline
 OFF_PAN_GAP_MM = 2.0  # ... and lands this far from every other object (was 5: bank_a rearrange, 2026-12-15, the white cube
 # on a crowded pan by the frame had no push; towards the centre it lands 3.3 mm from the blue cube. A guess anyway: the cube slides)
@@ -1191,8 +1193,8 @@ class Primitives:
                     if s.status != "stacked":
                         continue
                     way = ("cube_out_of_slot" if s.on == "slot" and getattr(s, "in_notch", False) else
-                           "cube_off_pan" if s.on == "pan" else None)
-                    if way is None:  # on the other cube, or on the slot outside the notch: no primitive, before anything moves
+                           "cube_off_pan" if s.on == "pan" or (s.on or "").startswith("cube") else None)
+                    if way is None:  # on the slot outside the notch: no primitive, before anything moves
                         return [f"{n}: stacked on {s.on}, not in the notch: no primitive takes it off (a person)"]
                     left.append(f"{n}: stacked on {s.on}")
                     label = f"arrange: {way} {n}"
@@ -2090,23 +2092,26 @@ class Primitives:
         return self.place(_pan_handle(pan.footprint_xy)[0], tip_mm=pan.height_mm + PAN_DROP_MM)
 
     def _off_pan_plan(self, cube: str, direction=None):
-        """(rot, tips start, tips end, cube's landing point) of a push of `cube` off the pan, or why not. `direction`
-        None: the first of eight, starting towards CENTRE, that the filter allows and that lands on free glass."""
-        pan, cs = self._on_glass("pan", say=False), self.env.states.get(cube)
-        if pan is None or cs is None or not (cs.status == "stacked" and cs.on == "pan"):
-            return "it is not seen on the pan"
-        fp = np.asarray(pan.footprint_xy, float)
-        c = np.asarray(cs.inferred_xy if getattr(cs, "inferred_xy", None) is not None else _pan_handle(fp)[0], float)
+        """(rot, tips start, tips end, cube's landing point) of a push of `cube` off the pan, or off the other cube
+        (2026-12-22), or why not. `direction` None: the first of eight, starting towards CENTRE, that the filter allows
+        and that lands on free glass."""
+        cs = self.env.states.get(cube)
+        on = getattr(cs, "on", None) if cs is not None and cs.status == "stacked" else None
+        base = self._on_glass(on, say=False) if on == "pan" or (on or "").startswith("cube") else None
+        if base is None:
+            return "it is not seen on the pan or on the other cube"
+        fp = np.asarray(base.footprint_xy, float)
+        c = np.asarray(cs.inferred_xy if getattr(cs, "inferred_xy", None) is not None else _pan_handle(fp)[0] if on == "pan" else base.xy, float)
         half_tip, half_cube = cf.FINGER_MM[1] / 2, CUBE_MM / 2
-        others = [np.asarray(o.footprint_xy) for n, o in self.env.states.items() if n not in ("pan", cube) and getattr(o, "footprint_xy", None) is not None]
+        others = [np.asarray(o.footprint_xy) for n, o in self.env.states.items() if n not in (on, cube) and getattr(o, "footprint_xy", None) is not None]
         x0, y0, x1, y1 = cf.GLASS
         m = (EDGE_MM + half_cube) * cf.MM
         t0 = np.arctan2(CENTRE[1] - c[1], CENTRE[0] - c[0])
         dirs = [np.asarray(direction, float) / np.linalg.norm(direction)] if direction is not None else \
             [np.array([np.cos(t0 + k * np.pi / 4), np.sin(t0 + k * np.pi / 4)]) for k in (0, 1, -1, 2, -2, 3, -3, 4)]
-        z, reason = z_for_tip(PAN_PUSH_TIP_MM), "no direction"
+        z, reason = z_for_tip(PAN_PUSH_TIP_MM if on == "pan" else OFF_CUBE_TIP_MM), "no direction"
         for d in dirs:
-            back, front = float(((c - fp) @ d).max()), float(((fp - c) @ d).max())  # the pan behind and ahead of the cube
+            back, front = float(((c - fp) @ d).max()), float(((fp - c) @ d).max())  # what it is on, behind and ahead of it
             rot = cf.rot_for(np.arctan2(d[1], d[0]) + np.pi / 2)
             # down beside the pan, outside the filter's margin round a pan with a cube on it; the cube ends past the pan
             start = c - d * (back + (cf.STACK_GROW_MM + half_tip + cf.LOWER_MM + 1) * cf.MM)
@@ -2138,7 +2143,7 @@ class Primitives:
         every sweep was predicted to push the pan, one into the frame).
 
         ponytail: the cube's own path is not checked, only where it lands."""
-        plan = self._off_pan_plan(cube, direction)
+        plan = self._off_pan_plan(cube, direction)  # off the other cube too (2026-12-22): the tips OFF_CUBE_TIP_MM up
         if isinstance(plan, str):
             print(f"{cube} off pan: {plan}, not tried", flush=True)
             return False
@@ -2148,7 +2153,8 @@ class Primitives:
             return False
         self.env.ignore, self.env.soft = (cube,), ("rope",)  # pushed on purpose: no obstacle (not held: that fills the
         try:  # space between the tips); the way down may end on the soft rope (`_off_pan_plan`), the push treats it as always
-            ok = self.goto(f"{cube} off pan: down", z=z_for_tip(PAN_PUSH_TIP_MM))
+            on = self.env.states[cube].on
+            ok = self.goto(f"{cube} off pan: down", z=z_for_tip(PAN_PUSH_TIP_MM if on == "pan" else OFF_CUBE_TIP_MM))
             self.env.soft = ()
             ok = ok and self.goto(f"{cube} off pan: push", **self._cmd(end, rot))
         finally:

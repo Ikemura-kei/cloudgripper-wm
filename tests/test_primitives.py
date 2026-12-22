@@ -12,7 +12,7 @@ from cloudgripper_wm.envs.cloudgripper_env import CloudGripperEnv
 from cloudgripper_wm.envs.constants import PLAY_MAX_DELTA
 from cloudgripper_wm.envs.filtered_wrapper import FilteredCloudGripperWrapper
 from cloudgripper_wm.envs.robot_pool import RobotPool
-from cloudgripper_wm.primitives import (CUBE_MM, NOTCH_PUSH_TRIES, OVER_ROPE_TIP_MM, PAN_DROP_MM, PAN_PUSH_TIP_MM, PARK, PLAY_CARRY, PLAY_WEIGHTS,
+from cloudgripper_wm.primitives import (CUBE_MM, NOTCH_PUSH_TRIES, OFF_CUBE_TIP_MM, OVER_ROPE_TIP_MM, PAN_DROP_MM, PAN_PUSH_TIP_MM, PARK, PLAY_CARRY, PLAY_WEIGHTS,
                                        PUSH_CLEAR_MM, PUSH_TIP_MM,
                                        WIDE_OPEN, CENTRE, Primitives, _gap_mm, _pan_handle, _rope_path, _twisted, z_for_tip)
 
@@ -760,6 +760,23 @@ def test_cube_onto_and_off_the_pan(prim):
     n = len(prim.log)
     assert not prim.cube_off_pan("cube_blue", direction=(-1, 0)) and len(prim.log) == n
 
+
+
+def test_cube_off_the_other_cube(prim):
+    """2026-12-22 (bank_a rearrange, recall): the blue cube was left on the white one; arrange stopped for a person.
+    cube_off_pan takes it off as off the pan: the closed tips come down beside the white cube, outside its margin, and
+    sweep across it OFF_CUBE_TIP_MM up (above the 10 mm cube under it, below the top one's 20)."""
+    white = _obj(0.45, 0.5, 10, 10)
+    prim.scene.update(cube_white=white, cube_blue=SimpleNamespace(status="stacked", on="cube_white", height_mm=10, footprint_xy=None,
+                                                                 inferred_xy=tuple(white.xy), in_notch=False))
+    rot, start, end, land = prim._off_pan_plan("cube_blue")
+    assert np.linalg.norm(land - np.asarray(white.xy)) > CUBE_MM * cf.MM  # lands clear of the white cube
+    poses, on = _poses(prim), prim.on_step
+    prim.on_step = lambda label, b: (on(label, b), label == "cube_blue off pan: up" and prim.scene.update(cube_blue=_obj(*land, 10, 10)))
+    assert prim.cube_off_pan("cube_blue")
+    push = [q for l, q in poses if l == "cube_blue off pan: push"]
+    assert push and np.isclose(cf.tip_mm(push[-1][2]), OFF_CUBE_TIP_MM) and not any(b for l, b in prim.log if "off pan" in l)
+    assert prim.env.held == []
 
 def test_rope_onto_and_off_the_slot(prim):
     """Kei, 2026-12-01: the rope is taken where it is nearest the slot, raised, carried over the slot and let go; off
