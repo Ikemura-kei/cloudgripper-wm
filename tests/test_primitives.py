@@ -100,6 +100,10 @@ def test_push_over_the_rope(prim):
     assert plan[3] == PUSH_TIP_MM and prim._push_fits("slot", plan)
     down = [*prim._cmd(plan[1], plan[0]).values(), z_for_tip(plan[3]), plan[0], prim.closed]
     assert max(f[:, 1].max() for f in cf.finger_polys(down)) < 0.45 - (25 + PUSH_CLEAR_MM) * cf.MM  # behind the rope
+    # a cube (10 mm) with the rope behind it: never pushed over the rope, the tips pass over it (2026-12-22, twice)
+    prim.scene.clear(); prim.scene.update(cube_blue=_obj(0.45, 0.45, 10, 10), rope=_rope((0.45 - 18 * cf.MM, 0.3), np.pi / 2, length_mm=60))
+    n = len(prim.log)
+    assert prim._push_plan("cube_blue", (1, 0), 15) is None and not prim.push("cube_blue", (1, 0), 15) and len(prim.log) == n
 
 
 def test_play_varies_steps_and_merges_top_moves(prim):

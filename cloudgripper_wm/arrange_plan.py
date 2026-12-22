@@ -241,10 +241,7 @@ def moves(p, T, tried, n, aside: bool, tol=None) -> list[Move]:
                 if ok_frame(S2):
                     out.append(Move(label, lambda u=u, mm=mm: p.slide(n, u, mm), S2, n, kind, _swept(S, n, v)))
         label = f"arrange: pushing {n} {mm:.0f} mm at {deg_s} ({kind})"
-        plan = None if tried(label) else p._push_plan(n, u, mm, say=False)
-        if plan is not None and n in P.PLAY_CARRY and plan[3] == P.OVER_ROPE_TIP_MM:  # no cube pushed over the rope
-            plan = None  # (demos_1, 2026-12-11: at 10.5 mm the tips passed over the blue cube three times; at 9 they
-            # caught the rope, arrange_robot_7): it is carried or pushed another way
+        plan = None if tried(label) else p._push_plan(n, u, mm, say=False)  # no cube over the rope (_push_plan)
         if plan is not None and not p._push_why(n, plan):
             rot, start, end, tip = plan
             z = P.z_for_tip(tip)

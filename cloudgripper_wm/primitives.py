@@ -41,12 +41,12 @@ PUSH_TIP_MM = 3.0          # tip height while pushing an object that stands clea
 OVER_FRAME_TIP_MM = 8.6    # ... and when the push starts over the frame (6.25 mm): only objects 10 mm and taller
 ROPE_THICK_MM = 8.0        # the rope's height as it lies (Kei, 2026-12-10: about 4/5 of a cube; the cubes are 10 mm,
                            # Cube_10_10_10.stl; 12 here was a misreading of the cube as 15 mm and kept every cube push low)
-OVER_ROPE_TIP_MM = 10.5    # ... and when the rope lies anywhere on the tips' way: objects 2 mm taller than the rope, the
-                           # cubes and the slot (16 mm). The tips may touch the rope (soft). 9 (rope + 1) still caught the
+OVER_ROPE_TIP_MM = 10.5    # ... and when the rope lies anywhere on the tips' way: objects taller than the tips, the slot
+                           # (16 mm), never a cube (10 mm: the tips pass over it, _push_plan). The tips may touch the rope (soft). 9 (rope + 1) still caught the
                            # rope (Kei, 2026-12-11, arrange_robot_7: 1-2 mm higher; the height table reads the tips high,
                            # play_1). play_1: the slot lay in the rope's bend; arrange_robot_6: two cube pushes ran into the
                            # rope beside the push line, the start alone was checked
-OVER_ROPE_MIN_MM = ROPE_THICK_MM + 2.0  # the objects pushed over the rope at least this tall (the arrange never a cube: arrange_plan.moves)
+OVER_ROPE_MIN_MM = ROPE_THICK_MM + 2.0  # the objects pushed over the rope at least this tall (and taller than OVER_ROPE_TIP_MM)
 APPROACH_MM = 10.0         # a push starts this far behind the object
 SLOT_DROP_MM = 3.0         # a cube is let go with the tips this far above the slot's top (its bottom 2.4 mm above;
                            # the filter wants CLEAR_MM between a held object's bottom and what is under it)
@@ -135,6 +135,8 @@ ROOM_FRAC = 0.12  # a grasp's (clamp's, turn's, slide's) descent is planned with
                   # blue cube caught it and the slide dragged it onto the frame; 10:45 a slot turn's tip landed on the
                   # slot's edge and flipped it (execution is a few mm off: pushes 1-5 mm, end grasps up to 14 mm)
 UNBLOCK_TRIES = 10  # making room: candidate moves asked of the filter, best predicted first
+CLAMP_ROOM_ROUNDS = 2  # a clamp (slide, turn) makes room this many times, one object each (Kei, 2026-12-22: the bank_a
+                       # setup's pan clamp was blocked by both cubes; one round moved one, the other still blocked it)
 ROPE_STEP_MM = 8.0  # rope grasp: points tried every this far along the whole rope (`_rope_path`)
 ROPE_OPEN = 0.45  # rope grasp: the gripper opens this far only (17.9 mm between tip centres, ~13 mm between the tips for an
                   # 8 mm rope): fully open (22.5 mm gap) the far tip came down on the pan or slot beside the rope (play_1
@@ -791,6 +793,11 @@ class Primitives:
         if on_rope and rope_free:
             return None
         if on_rope and s.height_mm >= OVER_ROPE_MIN_MM and solid:
+            if s.height_mm <= OVER_ROPE_TIP_MM:  # a cube (10 mm): the tips pass over it (demos_1 2026-12-11 three times,
+                # the bank_a setup's room-making 2026-12-22 twice; at 9 mm they caught the rope, arrange_robot_7)
+                if say:
+                    print(f"push {name}: the rope is on the tips' way and it is too low to catch from over the rope: nothing done", flush=True)
+                return None
             tip = max(tip, OVER_ROPE_TIP_MM)  # the tips come down over the rope and meet the object's wall
         elif on_rope:
             # through the rope (Kei, 2026-11-27): the tips come down behind the rope's far edge, low, and push the rope
@@ -1006,7 +1013,8 @@ class Primitives:
             else:
                 moves = []
                 for t in np.arange(0, 2 * np.pi, np.pi / 6):
-                    for mm in (ROOM_PUSH_MM, ROOM_PUSH_MM / 2):
+                    for mm in (ROOM_PUSH_MM, ROOM_PUSH_MM / 2):  # (2x for cubes, 2026-12-22: tests/data play1_ep11's
+                        # reset then took a 50 mm push and left the pan 9 mm from the frame; two rounds made the room)
                         d = np.array([np.cos(t), np.sin(t)])
                         plan = lambda n=n, d=d, mm=mm: self._push_plan(n, d, mm, say=False)
                         moves.append((f"{name}: making room, pushing {n} {mm:.1f} mm at {np.degrees(t):.0f} deg", d * mm * cf.MM,
@@ -1610,7 +1618,7 @@ class Primitives:
         if why:
             print(f"slide {name}: {why}, not tried", flush=True)
             return False
-        if not self.grasp(name, lift=False):
+        if not self.grasp(name, make_room=CLAMP_ROOM_ROUNDS, lift=False):
             return False
         x0, y0 = (float(v) for v in self.u._target_pos[:2])
         x, y = np.array([x0, y0]) + d * dist_mm * cf.MM
@@ -1676,7 +1684,7 @@ class Primitives:
                     break
         deg = turn_command(name, deg)  # the object overshoots the gripper's turn (TURN_OVER)
         room = lambda th: room_for(th, deg)
-        if s is None or not self.grasp(name, lift=False, prefer=lambda th: -min(room(th), abs(np.radians(deg))), spot=alt):
+        if s is None or not self.grasp(name, make_room=CLAMP_ROOM_ROUNDS, lift=False, prefer=lambda th: -min(room(th), abs(np.radians(deg))), spot=alt):
             return False
         pose = np.asarray(self.u._target_pos, float)
         th0 = float(cf.turned(pose[3]))
