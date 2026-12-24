@@ -26,6 +26,7 @@ home, open, then the park):
   rope_onto_slot:0               grasp the rope where it is nearest the slot, raise it, let it go over the slot
   rope_off_slot:0                grasp it there, raise it, carry it 30 mm away from the slot, put it down
   rope_press_drag[:20]           closed tips along the rope, pressed onto it, dragged 20 mm towards the centre
+  rope_carry:-0.06,0.07:near=0.3,0.2  grasp the rope at the spot nearest (0.3, 0.2), raise it, carry it by (-0.06, 0.07), put it down
   arrange[:robot20_roomy]        bring the scene to a layout (cloudgripper_wm/task_layouts/NAME/start_layout.npz) by the
                                  search (ARRANGE_WORKERS worker processes, ~0.7 GB each); then
                                  a second window shows it in 2D (now, after the move as predicted, target, the plan;
@@ -91,7 +92,7 @@ def main():
     a = p.parse_args()
     todo = [parse(s) for s in a.primitives]
     unknown = [n for n, _, _ in todo if n not in ("goto", "scene_check", "reset_objects", "slide", "push", "pick_place", "cube_into_slot", "cube_out_of_slot", "rope_drag",
-                                             "cube_onto_pan", "cube_off_pan", "rope_onto_slot", "rope_off_slot", "rope_press_drag", "arrange", "slot_end")]
+                                             "cube_onto_pan", "cube_off_pan", "rope_onto_slot", "rope_off_slot", "rope_press_drag", "rope_carry", "arrange", "slot_end")]
     if unknown:
         sys.exit(f"unknown primitive(s): {unknown}")
 
